@@ -96,6 +96,7 @@ int main(int argc, char **argv) {
     parser.addOption({"no-window-state", "Use default window geometry without saving placement"});
     parser.addOption({"recover", "Restore an internal recovery snapshot", "path"});
     parser.addOption({"new", "Start a new blank mindmap"});
+    parser.addOption({"welcome", "Open a new Mindarchy welcome window"});
     parser.addHelpOption();
     parser.addVersionOption();
     parser.addOption(
@@ -164,7 +165,7 @@ int main(int argc, char **argv) {
         if(parser.isSet("document")) paths.prepend(parser.value("document"));
         if(parser.isSet("recover")) paths.prepend(parser.value("recover"));
         paths.append(app.pendingFiles); app.pendingFiles.clear(); paths.removeDuplicates();
-        const auto launch=desktop.startOrForward(paths,parser.isSet("new"));
+        const auto launch=desktop.startOrForward(paths,parser.isSet("new"),parser.isSet("welcome"));
         if(launch==MacApplication::Launch::Forwarded) return 0;
         if(launch==MacApplication::Launch::Failed) { fprintf(stderr,"%s\n",qPrintable(desktop.error())); return 1; }
         app.openFile=[&](QString path) { desktop.open(path); };
@@ -248,8 +249,8 @@ int main(int argc, char **argv) {
             fprintf(stderr, "QML: %s\n", qPrintable(e.toString()));
     });
     QObject::connect(&document,&Engine::newDocumentRequested,&app,[] {
-        if(!QProcess::startDetached(QCoreApplication::applicationFilePath(), {"--new"}))
-            fprintf(stderr,"Could not start a new document window\n");
+        if(!QProcess::startDetached(QCoreApplication::applicationFilePath(), {"--welcome"}))
+            fprintf(stderr,"Could not open a new welcome window\n");
     });
     qml.load(QUrl("qrc:/qml/Main.qml"));
     if (qml.rootObjects().isEmpty())

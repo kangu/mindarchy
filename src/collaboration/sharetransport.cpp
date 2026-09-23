@@ -264,16 +264,41 @@ void ShareTransport::handleMessage(const QString &message) {
 }
 
 void ShareTransport::handlePresence(const QJsonObject &object) {
-    if (object.contains("accounts")) {
+    if (object.value("participants").isArray()) {
         m_accounts.clear();
+        QSet<QString> seen;
+        for (const QJsonValue &value : object.value("participants").toArray()) {
+            if (!value.isObject()) continue;
+            const QJsonObject participant = value.toObject();
+            QString id = participant.value("accountId").toString();
+            if (id.isEmpty()) id = participant.value("id").toString();
+            if (id.isEmpty() || seen.contains(id)) continue;
+            seen.insert(id);
+            QString name = participant.value("name").toString().trimmed();
+            if (name.isEmpty()) name = id;
+            m_accounts.append(QVariantMap{{QStringLiteral("id"), id},
+                                          {QStringLiteral("name"), name}});
+        }
+    } else if (object.contains("accounts")) {
+        m_accounts.clear();
+        QSet<QString> seen;
         for (const QJsonValue &value : object.value("accounts").toArray()) {
             const QString account = value.toString();
-            if (!account.isEmpty()) m_accounts.append(account);
+            if (account.isEmpty() || seen.contains(account)) continue;
+            seen.insert(account);
+            m_accounts.append(QVariantMap{{QStringLiteral("id"), account},
+                                          {QStringLiteral("name"), account}});
         }
     } else {
         const QString account = object.value("accountId").toString();
-        if (account.isEmpty() || m_accounts.contains(account)) return;
-        m_accounts.append(account);
+        if (account.isEmpty()) return;
+        for (const QVariant &entry : std::as_const(m_accounts)) {
+            if (entry.toMap().value(QStringLiteral("id")).toString() == account) return;
+        }
+        QString name = object.value("name").toString().trimmed();
+        if (name.isEmpty()) name = account;
+        m_accounts.append(QVariantMap{{QStringLiteral("id"), account},
+                                      {QStringLiteral("name"), name}});
     }
     emit presence(m_accounts);
 }

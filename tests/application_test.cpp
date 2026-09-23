@@ -46,6 +46,23 @@ private slots:
         for(int i=0;i<3;++i) QVERIFY(qAbs(actualView[i].toDouble()-expectedView[i].toDouble())<1e-8);
         views.remove(ViewportState::keyFor(path)); views.sync();
     }
+    void welcomeWindowPreservesActiveDocument() {
+        QTemporaryDir directory;
+        Engine saved; const auto path=directory.filePath("Kept open.omm"); QVERIFY(saved.save(path));
+        MacApplication app(directory.path()); app.start({path},false);
+        auto *documentWindow=app.activeWindow(); QVERIFY(documentWindow);
+        auto *document=app.activeDocument(); QVERIFY(document);
+        document->setText(1,"Unsaved work stays open");
+        auto *homeWindow=app.openWelcomeWindow();
+        QVERIFY(homeWindow); QVERIFY(homeWindow!=documentWindow);
+        QVERIFY(homeWindow->property("welcomeVisible").toBool());
+        QVERIFY(documentWindow->isVisible());
+        QCOMPARE(app.windows().size(),2);
+        QCOMPARE(document->selectedText(),QString("Unsaved work stays open"));
+        app.activate(documentWindow->property("documentTabId").toLongLong());
+        QCOMPARE(app.activeWindow(),documentWindow);
+        QCOMPARE(app.activeDocument(),document);
+    }
     void standaloneHomepageRunnerRestoresCamera() {
         QTemporaryDir directory;
         Engine map; const auto path=directory.filePath("Viewport.omm"); QVERIFY(map.save(path));
@@ -317,10 +334,15 @@ private slots:
             QMetaObject::invokeMethod(host,"tabMoveRequested",Q_ARG(double,secondId),Q_ARG(int,0));
             QCOMPARE(host->property("documentTabs").toList().first().toMap().value("id").toDouble(),secondId);
             QCOMPARE(app.activeDocument(),secondEngine);
+            const auto previous=app.activeDocument();
             QTest::keyClick(host,Qt::Key_N,Qt::ControlModifier); QTRY_COMPARE(app.windows().size(),3);
-            auto *third=app.activeWindow(); QVERIFY(third!=host);
+            auto *third=app.activeWindow(); QVERIFY(third!=host); QVERIFY(third->property("welcomeVisible").toBool());
+            QVERIFY(app.activeDocument()!=previous);
             auto *thirdSurface=app.activeWorkspace();
             auto *thirdCanvas=thirdSurface->findChild<MindCanvas *>("mindCanvas");
+            QVERIFY(!thirdCanvas->editing());
+            QVERIFY(QMetaObject::invokeMethod(third,"startWelcomeMap"));
+            QTRY_VERIFY(!third->property("welcomeVisible").toBool());
             QTRY_VERIFY(thirdCanvas->editing()); QVERIFY(thirdCanvas->commitEditing("Third"));
             app.tabAction("merge"); QCOMPARE(third->property("documentTabs").toList().size(),3);
             app.tabAction("detach"); QCOMPARE(app.activeWindow()->property("documentTabs").toList().size(),1);

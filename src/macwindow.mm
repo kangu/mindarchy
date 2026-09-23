@@ -5,6 +5,8 @@
 #include <QVariantList>
 #include <QCoreApplication>
 #include <QFileInfo>
+#include <QBuffer>
+#include <QImage>
 #include <functional>
 #import <AppKit/AppKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
@@ -334,14 +336,61 @@ void installMacWindowMenu(QWindow *window, std::function<QVariantList()> list,
 @end
 
 @interface OMMHelpTarget : NSObject <NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate> {
+    NSWindow *aboutWindow;
     NSWindow *shortcutsWindow;
     NSArray *rows;
     NSMutableArray *filteredRows;
     NSTableView *shortcutsTable;
 }
+- (void)showAbout:(id)sender;
 - (void)showShortcuts:(id)sender;
 @end
 @implementation OMMHelpTarget
+- (void)showAbout:(id)sender {
+    if (!aboutWindow) {
+        QImage logo(QStringLiteral(":/assets/icons/mindarchy-macos-512.png"));
+        QByteArray encoded;
+        QBuffer buffer(&encoded);
+        if (!logo.isNull() && buffer.open(QIODevice::WriteOnly)) logo.save(&buffer, "PNG");
+        NSData *imageData = encoded.isEmpty() ? nil : [NSData dataWithBytes:encoded.constData() length:encoded.size()];
+        NSImage *image = imageData ? [[[NSImage alloc] initWithData:imageData] autorelease] : NSApp.applicationIconImage;
+
+        aboutWindow = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 320, 230)
+            styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
+            backing:NSBackingStoreBuffered defer:NO];
+        aboutWindow.title = @"About Mindarchy";
+        aboutWindow.identifier = @"mindarchy-about";
+        aboutWindow.releasedWhenClosed = NO;
+        NSView *content = aboutWindow.contentView;
+        NSImageView *logoView = [[[NSImageView alloc] initWithFrame:NSZeroRect] autorelease];
+        logoView.image = image;
+        logoView.imageScaling = NSImageScaleProportionallyUpOrDown;
+        logoView.accessibilityLabel = @"Mindarchy logo";
+        NSTextField *name = [NSTextField labelWithString:@"Mindarchy"];
+        name.font = [NSFont systemFontOfSize:21 weight:NSFontWeightSemibold];
+        NSTextField *version = [NSTextField labelWithString:[NSString stringWithFormat:@"Version %@",
+            QCoreApplication::applicationVersion().toNSString()]];
+        version.font = [NSFont systemFontOfSize:13];
+        version.textColor = NSColor.secondaryLabelColor;
+        for (NSView *view in @[logoView, name, version]) {
+            view.translatesAutoresizingMaskIntoConstraints = NO;
+            [content addSubview:view];
+        }
+        [NSLayoutConstraint activateConstraints:@[
+            [logoView.centerXAnchor constraintEqualToAnchor:content.centerXAnchor],
+            [logoView.topAnchor constraintEqualToAnchor:content.topAnchor constant:24],
+            [logoView.widthAnchor constraintEqualToConstant:88],
+            [logoView.heightAnchor constraintEqualToConstant:88],
+            [name.centerXAnchor constraintEqualToAnchor:content.centerXAnchor],
+            [name.topAnchor constraintEqualToAnchor:logoView.bottomAnchor constant:14],
+            [version.centerXAnchor constraintEqualToAnchor:content.centerXAnchor],
+            [version.topAnchor constraintEqualToAnchor:name.bottomAnchor constant:5]
+        ]];
+        [aboutWindow center];
+    }
+    [aboutWindow makeKeyAndOrderFront:nil];
+    [NSApp activateIgnoringOtherApps:YES];
+}
 - (NSString *)searchableText:(NSString *)text {
     NSString *result=text.lowercaseString;
     for (NSArray *pair in @[@[@"⌘",@" command "], @[@"cmd",@"command"], @[@"⇧",@" shift "],
@@ -392,7 +441,7 @@ void installMacWindowMenu(QWindow *window, std::function<QVariantList()> list,
             @[@"Welcome", @"Open focused map or activate action", @"Return / Space"],
             @[@"Welcome", @"First / last card", @"Home / End"],
             @[@"Welcome", @"Focus New Map", @"Esc"],
-            @[@"Welcome", @"New map / open file", @"⌘ N / ⌘ O"],
+            @[@"Welcome", @"Open Welcome in new window / open file", @"⌘ N / ⌘ O"],
             @[@"Document", @"Open document", @"⌘ O"],
             @[@"Document", @"Save", @"⌘ S"],
             @[@"Document", @"Quit application", @"⌘ Q"],
@@ -501,6 +550,7 @@ void installMacWindowMenu(QWindow *window, std::function<QVariantList()> list,
     [shortcutsWindow makeKeyAndOrderFront:nil];
 }
 - (void)dealloc {
+    [aboutWindow close]; [aboutWindow release];
     [shortcutsWindow close]; [shortcutsWindow release]; [filteredRows release]; [rows release]; [super dealloc];
 }
 @end
@@ -509,6 +559,8 @@ void installMacHelpMenu(QWindow *owner) {
     NSMenu *menu=[[[NSMenu alloc] initWithTitle:@"Help"] autorelease];
     NSMenuItem *root=[[[NSMenuItem alloc] initWithTitle:@"Help" action:nil keyEquivalent:@""] autorelease];
     OMMHelpTarget *target=[[OMMHelpTarget alloc] init];
+    NSMenuItem *about=[[[NSMenuItem alloc] initWithTitle:@"About Mindarchy" action:@selector(showAbout:) keyEquivalent:@""] autorelease];
+    about.target=target; [menu addItem:about]; [menu addItem:NSMenuItem.separatorItem];
     NSMenuItem *item=[[[NSMenuItem alloc] initWithTitle:@"Keyboard Shortcuts…" action:@selector(showShortcuts:) keyEquivalent:@""] autorelease];
     item.target=target; [menu addItem:item]; root.submenu=menu;
     [NSApp.mainMenu addItem:root]; NSApp.helpMenu=menu;
@@ -561,7 +613,7 @@ void installMacFileMenu(QWindow *owner,std::function<void(QString,QString)> comm
         if(TabShortcuts::find(command)) { item.keyEquivalent=tabKey(command); item.keyEquivalentModifierMask=tabModifiers(command); }
         item.target=target; item.representedObject=@{@"action":action}; [menu addItem:item];
     };
-    add(@"New",@"n",@"new"); add(@"New Tab",@"t",@"newtab"); add(@"Open…",@"o",@"open");
+    add(@"New Map…",@"n",@"new"); add(@"New Tab",@"t",@"newtab"); add(@"Open…",@"o",@"open");
     NSMenuItem *recentRoot=[[[NSMenuItem alloc] initWithTitle:@"Open Recent" action:nil keyEquivalent:@""] autorelease];
     NSMenu *recentMenu=[[[NSMenu alloc] initWithTitle:@"Open Recent"] autorelease];
     recentMenu.autoenablesItems=NO; recentMenu.delegate=target; recentRoot.submenu=recentMenu; [menu addItem:recentRoot];

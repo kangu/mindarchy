@@ -20,9 +20,10 @@ public:
     explicit MacApplication(QString directory, QObject *parent = nullptr);
     ~MacApplication() override;
     enum class Launch { Primary, Forwarded, Failed };
-    Launch startOrForward(const QStringList &files, bool fresh);
+    Launch startOrForward(const QStringList &files, bool fresh, bool welcome = false);
     void start(const QStringList &files, bool fresh, const QString &theme = {});
     QQuickWindow *open(const QString &path = {}, const QString &theme = {});
+    QQuickWindow *openWelcomeWindow();
     bool requestQuit();
     QVariantList windows() const;
     void activate(qint64 id);

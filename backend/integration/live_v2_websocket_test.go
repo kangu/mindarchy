@@ -90,6 +90,22 @@ func readV2(t *testing.T, conn *websocket.Conn) map[string]any {
 		}
 	}
 }
+func readPresenceV2(t *testing.T, conn *websocket.Conn, participantCount int) map[string]any {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	for {
+		var event map[string]any
+		if err := wsjson.Read(ctx, conn, &event); err != nil {
+			t.Fatal(err)
+		}
+		if event["type"] == "presence" {
+			if participants, ok := event["participants"].([]any); ok && len(participants) >= participantCount {
+				return event
+			}
+		}
+	}
+}
 func sendV2(t *testing.T, conn *websocket.Conn, payload []byte, hash string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -163,6 +179,20 @@ func exerciseV2WebSockets(t *testing.T, server *httptest.Server, store couch.Sto
 	inviteV2Role(t, owner, viewer, server.URL, id, "viewer", "viewer")
 	sender, initial := dialV2(t, owner, server.URL, id)
 	peer, peerInitial := dialV2(t, editor, server.URL, id)
+	ownerID, editorID := accountID(t, owner, server.URL), accountID(t, editor, server.URL)
+	roster := readPresenceV2(t, sender, 2)
+	participants, ok := roster["participants"].([]any)
+	if !ok || len(participants) != 2 {
+		t.Fatalf("presence participants: %v", roster)
+	}
+	wantNames := map[string]string{ownerID: "owner", editorID: "editor"}
+	for _, raw := range participants {
+		participant, ok := raw.(map[string]any)
+		id, hasID := participant["accountId"].(string)
+		if !ok || !hasID || participant["name"] != wantNames[id] {
+			t.Fatalf("presence participant is missing its account name: %v", raw)
+		}
+	}
 	if initial["state"] != peerInitial["state"] || initial["revision"] != peerInitial["revision"] {
 		t.Fatal("peers did not start from same base")
 	}

@@ -71,6 +71,41 @@ class UiTest : public QObject {
         stage("Editing: " + text);
     }
   private slots:
+    void criticalMapWorkflow() {
+        const int parent = document->selectedId();
+        const int initialCount = document->nodeCount();
+
+        QTest::keyClick(window, Qt::Key_Tab);
+        QTRY_VERIFY(canvas->editing());
+        const int child = document->selectedId();
+        QCOMPARE(document->nodes().value(child).parent, parent);
+        type("Critical workflow node");
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(!canvas->editing());
+        QCOMPARE(document->nodeCount(), initialCount + 1);
+        QCOMPARE(plain(child), QString("Critical workflow node"));
+
+        document->select(parent);
+        canvas->forceActiveFocus();
+        QTest::keyClick(window, Qt::Key_F, Qt::AltModifier);
+        QTRY_VERIFY(document->nodes().value(parent).folded);
+        QVERIFY(document->visibleCount() < initialCount + 1);
+        QTest::keyClick(window, Qt::Key_F, Qt::AltModifier);
+        QTRY_VERIFY(!document->nodes().value(parent).folded);
+
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString path = directory.filePath("critical-workflow.omm");
+        QVERIFY(document->save(path));
+        Engine reopened(nullptr, Engine::InitialContent::Blank);
+        QVERIFY(reopened.open(path));
+        QCOMPARE(reopened.nodeCount(), initialCount + 1);
+        QCOMPARE(reopened.nodes().value(child).parent, parent);
+        QTextDocument reopenedText;
+        reopenedText.setHtml(reopened.nodes().value(child).text);
+        QCOMPARE(reopenedText.toPlainText(), QString("Critical workflow node"));
+    }
+
     void shareLivesInDocumentToolbar() {
         auto *workspace=window->findChild<QQuickItem *>("documentWorkspace"); QVERIFY(workspace);
         auto *button=workspace->findChild<QQuickItem *>("shareButton"); QVERIFY(button);

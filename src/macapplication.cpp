@@ -138,7 +138,7 @@ public:
 #endif
         connect(&engine,&Engine::changed,this,[this] { session->setDocument(engine.documentPath()); application->updateTabs(); });
         connect(&engine,&Engine::tabActionRequested,this,[this](QString action,qint64 target) { application->m_active=window; application->tabAction(action,target); });
-        connect(&engine,&Engine::newDocumentRequested,this,[this] { if(application->prepareTabCommand()) application->open(); });
+        connect(&engine,&Engine::newDocumentRequested,this,[this] { application->openWelcomeWindow(); });
         connect(&engine,&Engine::openDocumentRequested,this,[this](QString file) { application->open(file); });
         connect(&engine,&Engine::windowCloseApproved,this,[this](bool) { recovery->remove(); session->forgetDocument(); });
         connect(&engine,&Engine::quitRequested,this,[this] { application->requestQuit(); });
@@ -200,7 +200,7 @@ MacApplication::~MacApplication() {
     for(auto *document:m_documents) delete document;
     for(auto *host:hosts) delete host;
 }
-MacApplication::Launch MacApplication::startOrForward(const QStringList &files,bool fresh) {
+MacApplication::Launch MacApplication::startOrForward(const QStringList &files,bool fresh,bool welcome) {
     QDir().mkpath(m_directory);
     const QString name="mindarchy-"+QString::fromLatin1(QCryptographicHash::hash(m_directory.toUtf8(),QCryptographicHash::Sha256).toHex().left(24));
     m_lock=std::make_unique<QLockFile>(m_directory+"/application.lock");
@@ -208,7 +208,7 @@ MacApplication::Launch MacApplication::startOrForward(const QStringList &files,b
     if(!m_lock->tryLock()) {
         QLocalSocket socket; socket.connectToServer(name);
         if(!socket.waitForConnected(3000)) { m_error="Could not contact the running Mindarchy application"; return Launch::Failed; }
-        socket.write(QJsonDocument(QJsonObject{{"files",QJsonArray::fromStringList(files)},{"new",fresh}}).toJson(QJsonDocument::Compact)+'\n');
+        socket.write(QJsonDocument(QJsonObject{{"files",QJsonArray::fromStringList(files)},{"new",fresh},{"welcome",welcome}}).toJson(QJsonDocument::Compact)+'\n');
         socket.waitForBytesWritten(3000);
         if(!socket.waitForReadyRead(3000) || socket.readAll()!="ok\n") { m_error="The running application did not accept the request"; return Launch::Failed; }
         return Launch::Forwarded;
@@ -227,6 +227,7 @@ MacApplication::Launch MacApplication::startOrForward(const QStringList &files,b
                 const auto files=request["files"].toArray();
                 for(const auto &file:files) open(file.toString());
                 if(request["new"].toBool()) open();
+                else if(request["welcome"].toBool()) openWelcomeWindow();
                 else if(files.isEmpty()) reopen();
                 socket->write("ok\n"); socket->disconnectFromServer();
             });
@@ -300,6 +301,14 @@ QQuickWindow *MacApplication::open(const QString &path,const QString &theme) {
         delete document; if(ownsHost) delete host; return nullptr;
     }
     m_documents.push_back(document); activate(document->id); return document->window;
+}
+QQuickWindow *MacApplication::openWelcomeWindow() {
+    if(!prepareTabCommand()) return nullptr;
+    auto *home=open();
+    if(!home) return nullptr;
+    home->setProperty("welcomeVisible",true);
+    QMetaObject::invokeMethod(home,"refreshWelcome");
+    return home;
 }
 void MacApplication::workspaceClosed() {
     for(auto *document:m_documents) if(document->workspace==sender()) {
@@ -399,7 +408,7 @@ void MacApplication::activate(qint64 id) {
 }
 void MacApplication::reopen() { if(m_documents.empty()) { if(auto *host=open()) host->setProperty("welcomeVisible",true); } else if(auto *host=activeWindow()) activate(host->property("documentTabId").toLongLong()); }
 void MacApplication::command(const QString &action,const QString &path) {
-    if(action=="new") { if(prepareTabCommand()) open(); return; }
+    if(action=="new") { openWelcomeWindow(); return; }
     if(action=="newtab") { tabAction("new"); return; }
     if(action=="recent") { open(path); return; }
     if(action=="clear") { RecentDocuments(m_directory).clear(); if(auto *host=activeWindow()) QMetaObject::invokeMethod(host,"refreshWelcome"); return; }
@@ -421,6 +430,7 @@ bool MacApplication::prepareTabCommand() {
     return QMetaObject::invokeMethod(workspace,"commitForTabSwitch",Q_RETURN_ARG(QVariant,result)) && result.toBool();
 }
 void MacApplication::tabAction(const QString &action,qint64 target) {
+    if(action=="window") { openWelcomeWindow(); return; }
     if(!prepareTabCommand()) return;
     auto *current=activeWindow(); if(!current) { if(action=="new") open(); return; }
     MacDocumentWindow *selected=nullptr;
@@ -579,7 +589,6 @@ bool MacApplication::eventFilter(QObject *object,QEvent *event) {
     event->accept();
     if(event->type()==QEvent::ShortcutOverride) return true;
     if(key->isAutoRepeat() && action!="next" && action!="previous") return true;
-    if(action=="window") { if(prepareTabCommand()) open(); }
-    else tabAction(action);
+    tabAction(action);
     return true;
 }

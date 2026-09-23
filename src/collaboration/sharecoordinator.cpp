@@ -188,7 +188,7 @@ QString ShareCoordinator::accountName() const { return m_client->accountName(); 
 
 QString ShareCoordinator::shareStatus() const { return m_shareStatus; }
 
-QStringList ShareCoordinator::presence() const { return m_presence; }
+QVariantList ShareCoordinator::presence() const { return m_presence; }
 
 QString ShareCoordinator::mapId() const { return m_mapId; }
 
@@ -600,7 +600,7 @@ void ShareCoordinator::handleCommitted(quint64 seq, const QString &deviceId, qui
     applyRemote(state, seq, counter + 1);
 }
 
-void ShareCoordinator::handlePresence(const QStringList &accounts) {
+void ShareCoordinator::handlePresence(const QVariantList &accounts) {
     m_presence = accounts;
     emit presenceChanged();
 }

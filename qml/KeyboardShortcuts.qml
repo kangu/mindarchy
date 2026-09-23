@@ -21,7 +21,7 @@ Window {
         ["Welcome", "Open focused map or activate action", "Enter / Space"],
         ["Welcome", "First / last card", "Home / End"],
         ["Welcome", "Focus New Map", "Esc"],
-        ["Welcome", "New map / open file", "Ctrl+N / Ctrl+O"],
+        ["Welcome", "Welcome window / open file", "Ctrl+N / Ctrl+O"],
         ["Document", "Open document", "Ctrl+O"],
         ["Document", "Save", "Ctrl+S"],
         ["Document", "Undo / redo", "Ctrl+Z / Ctrl+Y"],

@@ -27,7 +27,7 @@ class ShareCoordinator : public QObject {
     Q_PROPERTY(bool signedIn READ signedIn NOTIFY signedInChanged)
     Q_PROPERTY(QString accountName READ accountName NOTIFY signedInChanged)
     Q_PROPERTY(QString shareStatus READ shareStatus NOTIFY shareStatusChanged)
-    Q_PROPERTY(QStringList presence READ presence NOTIFY presenceChanged)
+    Q_PROPERTY(QVariantList presence READ presence NOTIFY presenceChanged)
     Q_PROPERTY(QString mapId READ mapId NOTIFY mapChanged)
     Q_PROPERTY(QVariantList sharedMaps READ sharedMaps NOTIFY sharedMapsChanged)
     Q_PROPERTY(QVariantList unreadSharedMaps READ unreadSharedMaps NOTIFY unreadSharedMapsChanged)
@@ -46,7 +46,7 @@ public:
     bool signedIn() const;
     QString accountName() const;
     QString shareStatus() const;
-    QStringList presence() const;
+    QVariantList presence() const;
     QString mapId() const;
     QVariantList sharedMaps() const;
     QVariantList unreadSharedMaps() const;
@@ -111,7 +111,7 @@ private:
     void handleJoined(const QString &mapId, const QString &role);
     void handleCommitted(quint64 seq, const QString &deviceId, quint64 counter,
                          const QString &hash, const QByteArray &state, const QString &sender);
-    void handlePresence(const QStringList &accounts);
+    void handlePresence(const QVariantList &accounts);
     void handleTransportConnected();
     void handleRejected(const QString &code);
     void applyRemote(const QByteArray &state, quint64 seq, quint64 nextCounter);
@@ -126,7 +126,7 @@ private:
     ShareSettings *m_settings = nullptr;
     CollaborationEngineBridge *m_bridge = nullptr;
     CollaborationSession *m_session = nullptr;
-    QStringList m_presence;
+    QVariantList m_presence;
     QTimer m_debounce;
     QString m_invitationCode;
     QString m_mapId;

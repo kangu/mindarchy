@@ -72,7 +72,7 @@ ApplicationWindow {
         id: welcome; anchors.fill: parent; z: 100; active: window.welcomeVisible
         sourceComponent: WelcomeScreen { host: window }
     }
-    Shortcut { enabled: window.welcomeVisible; sequences: [StandardKey.New]; onActivated: window.startWelcomeMap() }
+    Shortcut { enabled: window.welcomeVisible; sequences: [StandardKey.New]; onActivated: if (window.controller) window.controller.newDocumentRequested() }
     Shortcut { enabled: window.welcomeVisible; sequences: [StandardKey.Open]; onActivated: welcome.item.openDocument() }
     property var activeWorkspace: defaultWorkspace.item
     property var controller: activeWorkspace ? activeWorkspace.controller : (typeof engine !== "undefined" ? engine : null)

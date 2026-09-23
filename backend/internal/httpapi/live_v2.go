@@ -83,9 +83,9 @@ func (s *ProductionServer) liveV2Handler(w http.ResponseWriter, request *http.Re
 	}
 	s.live[mapID][peer] = struct{}{}
 	if s.presence[mapID] == nil {
-		s.presence[mapID] = map[protocol.AccountID]time.Time{}
+		s.presence[mapID] = map[protocol.AccountID]presenceEntry{}
 	}
-	s.presence[mapID][identity.Account] = time.Now()
+	s.presence[mapID][identity.Account] = presenceEntry{lastSeen: time.Now(), displayName: identity.DisplayName}
 	roster := s.rosterLocked(mapID)
 	peers := s.peersLocked(mapID)
 	s.liveMu.Unlock()
@@ -97,7 +97,7 @@ func (s *ProductionServer) liveV2Handler(w http.ResponseWriter, request *http.Re
 		}
 		s.liveMu.Unlock()
 	}()
-	s.broadcastPeers(ctx, peers, map[string]any{"type": "presence", "accounts": roster})
+	s.broadcastPeers(ctx, peers, presenceMessage(roster))
 	for {
 		var frame struct {
 			Type      string `json:"type"`
@@ -123,7 +123,7 @@ func (s *ProductionServer) liveV2Handler(w http.ResponseWriter, request *http.Re
 			_ = peer.write(ctx, map[string]string{"type": "rejected", "code": protocol.ErrorAccessRevoked})
 			return
 		}
-		s.touchPresence(mapID, current.Account)
+		s.touchPresence(mapID, current)
 		if frame.Type == "presence" {
 			continue
 		}

@@ -22,7 +22,7 @@ Item {
     Menu {
         id: fileMenu; objectName: "desktopFileMenu"; title: qsTr("&File")
         onClosed: menus.menusClosed()
-        MenuItem { objectName: "desktopNewAction"; text: menus.tabLabel("window", qsTr("New Window")); onTriggered: { menus.commandChosen(); controller.newDocumentRequested() } }
+        MenuItem { objectName: "desktopNewAction"; text: menus.tabLabel("window", qsTr("Welcome Window")); onTriggered: { menus.commandChosen(); controller.newDocumentRequested() } }
         MenuItem { text: menus.tabLabel("new", qsTr("New Tab")); onTriggered: { menus.commandChosen(); controller.tabActionRequested("new",0) } }
         MenuItem { text: qsTr("&Open…"); onTriggered: { menus.commandChosen(); host.openDocumentMenu() } }
         Menu {

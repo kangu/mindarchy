@@ -127,8 +127,25 @@ int main(int argc, char **argv) {
     fprintf(stdout,"File menu: standard commands, recent-file dispatch, unavailable items, and Clear Menu verified.\n");
     installMacHelpMenu(&window);
     NSMenu *help=NSApp.helpMenu;
+    NSMenuItem *about=[help itemWithTitle:@"About Mindarchy"];
     NSMenuItem *shortcuts=[help itemWithTitle:@"Keyboard Shortcuts…"];
-    if(!shortcuts || ![NSApp.mainMenu itemWithTitle:@"Help"]) return 15;
+    if(!about || !shortcuts || ![NSApp.mainMenu itemWithTitle:@"Help"]) return 15;
+    [NSApp sendAction:about.action to:about.target from:about];
+    app.processEvents();
+    NSWindow *aboutWindow=nil;
+    for(NSWindow *candidate in NSApp.windows)
+        if([candidate.identifier isEqualToString:@"mindarchy-about"]) aboutWindow=candidate;
+    if(!aboutWindow || !aboutWindow.visible) return 32;
+    BOOL hasLogo=NO, hasVersion=NO;
+    for(NSView *child in aboutWindow.contentView.subviews) {
+        if([child isKindOfClass:NSImageView.class] && ((NSImageView *)child).image) hasLogo=YES;
+        if([child isKindOfClass:NSTextField.class] && [((NSTextField *)child).stringValue hasPrefix:@"Version "]) hasVersion=YES;
+    }
+    if(!hasLogo || !hasVersion) return 33;
+    [aboutWindow close]; app.processEvents();
+    [NSApp sendAction:about.action to:about.target from:about]; app.processEvents();
+    if(!aboutWindow.visible) return 34;
+    [aboutWindow close];
     [NSApp sendAction:shortcuts.action to:shortcuts.target from:shortcuts];
     app.processEvents();
     NSWindow *reference=nil;
