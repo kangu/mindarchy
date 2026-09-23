@@ -30,9 +30,56 @@ private:
     QWebSocketServer m_server{QStringLiteral("stub"), QWebSocketServer::NonSecureMode, this};
 };
 
+class StubAccountEventsServer : public QObject {
+    Q_OBJECT
+public:
+    explicit StubAccountEventsServer(QObject *parent = nullptr) : QObject(parent) {
+        connect(&m_server, &QWebSocketServer::newConnection, this, [this] {
+            m_socket = m_server.nextPendingConnection();
+            connect(m_socket, &QWebSocket::textMessageReceived, this, [this](const QString &message) {
+                m_messages.append(message);
+            });
+        });
+        m_server.listen(QHostAddress::LocalHost);
+    }
+    QString baseUrl() const { return QString("ws://127.0.0.1:%1").arg(m_server.serverPort()); }
+    void sendJson(const QJsonObject &object) {
+        if (m_socket) m_socket->sendTextMessage(QString::fromUtf8(QJsonDocument(object).toJson(QJsonDocument::Compact)));
+    }
+    QWebSocket *m_socket = nullptr;
+    QStringList m_messages;
+private:
+    QWebSocketServer m_server{QStringLiteral("events-stub"), QWebSocketServer::NonSecureMode, this};
+};
+
 class ShareTransportTest : public QObject {
     Q_OBJECT
 private slots:
+    void accountEventsSocketDeliversSharedMaps() {
+        StubAccountEventsServer server;
+        ShareTransport transport;
+        transport.setBaseUrl(server.baseUrl());
+        transport.setSessionCookie("session-cookie");
+        QSignalSpy sharedMapSpy(&transport, &ShareTransport::accountEventReceived);
+        transport.connectAccountEvents("device-1");
+        QTRY_VERIFY(server.m_socket);
+        QTRY_COMPARE(server.m_messages.size(), 1);
+        QCOMPARE(server.m_socket->requestUrl().path(), QString("/v1/events"));
+        QVERIFY(server.m_socket->request().rawHeader("Cookie").contains("AuthSession=session-cookie"));
+        const QJsonObject subscribe = QJsonDocument::fromJson(server.m_messages.first().toUtf8()).object();
+        QCOMPARE(subscribe.value("type").toString(), QString("subscribe"));
+        QCOMPARE(subscribe.value("deviceId").toString(), QString("device-1"));
+        server.m_socket->sendTextMessage(QString::fromUtf8(QJsonDocument(QJsonObject{
+            {"type", "shared_map"}, {"mapId", "map-2"}, {"name", "Project"}, {"owner", "ada"}, {"role", "editor"}
+        }).toJson(QJsonDocument::Compact)));
+        QTRY_COMPARE(sharedMapSpy.count(), 1);
+        QCOMPARE(sharedMapSpy.first().first().toJsonObject().value("mapId").toString(), QString("map-2"));
+        server.sendJson(QJsonObject{{"type", "map_invitation"}, {"mapId", "map-3"}, {"token", "private-token"}});
+        QTRY_COMPARE(sharedMapSpy.count(), 2);
+        QCOMPARE(sharedMapSpy.last().first().toJsonObject().value("token").toString(), QString("private-token"));
+        transport.disconnectAccountEvents();
+    }
+
     void liveV2RoundTrip() {
         StubLiveServer server; ShareTransport transport; transport.setBaseUrl(server.baseUrl());transport.join("map-1");
         QTRY_VERIFY(server.m_socket);QSignalSpy live(&transport,&ShareTransport::liveMessage);

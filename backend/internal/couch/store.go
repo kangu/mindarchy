@@ -59,11 +59,13 @@ func (s *StoreClient) Ping(ctx context.Context) error {
 }
 
 type document struct {
-	ID      string         `json:"_id"`
-	Rev     string         `json:"_rev,omitempty"`
-	Kind    string         `json:"kind"`
-	Payload []byte         `json:"payload"`
-	Head    *protocol.Head `json:"head,omitempty"`
+	Database string             `json:"database,omitempty"`
+	MapOwner protocol.AccountID `json:"mapOwner,omitempty"`
+	ID       string             `json:"_id"`
+	Rev      string             `json:"_rev,omitempty"`
+	Kind     string             `json:"kind"`
+	Payload  []byte             `json:"payload"`
+	Head     *protocol.Head     `json:"head,omitempty"`
 }
 
 func (s *StoreClient) LoadHead(ctx context.Context, mapID protocol.MapID) (protocol.Head, error) {

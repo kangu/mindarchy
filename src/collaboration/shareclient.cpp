@@ -200,6 +200,20 @@ QVariantList ShareClient::mapSummaries() const {
     return m_mapSummaries;
 }
 
+void ShareClient::upsertMapSummary(const QVariantMap &summary) {
+    const QString id = summary.value("id").toString();
+    if (id.isEmpty()) return;
+    for (QVariant &existing : m_mapSummaries) {
+        if (existing.toMap().value("id").toString() == id) {
+            existing = summary;
+            emit mapsReady();
+            return;
+        }
+    }
+    m_mapSummaries.append(summary);
+    emit mapsReady();
+}
+
 void ShareClient::createMap(const QByteArray &snapshot, const QString &name) {
     const QString encoded = QString::fromLatin1(snapshot.toBase64());
     const QJsonObject envelope{{"name", name}, {"snapshot", encoded}};
@@ -234,7 +248,10 @@ void ShareClient::invite(const QString &mapId, const QString &account, const QSt
 }
 
 void ShareClient::acceptInvite(const QString &token) {
-    QNetworkReply *reply = m_network->post(makeRequest(QStringLiteral("v1/invites/%1/accept").arg(token)), QByteArray());
+    QNetworkRequest request = makeRequest(QStringLiteral("v1/invites/%1/accept").arg(token));
+    if (!m_notificationDeviceId.isEmpty())
+        request.setRawHeader("X-Mindarchy-Device-ID", m_notificationDeviceId.toUtf8());
+    QNetworkReply *reply = m_network->post(request, QByteArray());
     connect(reply, &QNetworkReply::finished, this, [this, reply] {
         reply->deleteLater();
         if (handleHttpError(reply, QStringLiteral("accepting invite"))) return;

@@ -8,6 +8,7 @@
 #include <QNetworkCookieJar>
 #include <QNetworkReply>
 #include <QTimer>
+#include <QVariantMap>
 #include "credentialstore.h"
 
 class ShareClient : public QObject {
@@ -32,6 +33,8 @@ public:
     Q_INVOKABLE virtual void acceptInvite(const QString &token);
     Q_INVOKABLE virtual void fetchMapState(const QString &mapId);
     Q_INVOKABLE QString mapState(const QString &mapId) const;
+    void setNotificationDeviceId(const QString &deviceId) { m_notificationDeviceId = deviceId; }
+    virtual void upsertMapSummary(const QVariantMap &summary);
 
     virtual QVariantList mapSummaries() const;
 
@@ -76,4 +79,5 @@ private:
     QString m_accountName;
     QHash<QString, MapState> m_mapStates;
     QVariantList m_mapSummaries;
+    QString m_notificationDeviceId;
 };

@@ -343,6 +343,32 @@ FocusScope {
         anchors.centerIn: parent
     }
 
+    SharedMaps {
+        id: sharedMapNotifications
+        parent: Overlay.overlay
+        x: Math.max(8, Math.min(shareButton.mapToItem(Overlay.overlay, 0, 0).x,
+                                Overlay.overlay.width - width - 8))
+        y: Math.max(8, Math.min(shareButton.mapToItem(Overlay.overlay, 0, shareButton.height).y + 6,
+                                Overlay.overlay.height - height - 8))
+        model: typeof share !== "undefined" && share ? share.unreadSharedMaps : []
+        onMapRequested: function(mapId) {
+            share.joinSharedMap(mapId)
+            close()
+        }
+        onInvitationRequested: function(token) {
+            share.acceptInvite(token)
+            close()
+        }
+        onDismissRequested: {
+            share.dismissSharedMapNotifications()
+            close()
+        }
+        onManageSharingRequested: {
+            close()
+            if (window.commitEditor("")) shareDialog.open()
+        }
+    }
+
     ColumnLayout {
         anchors.fill: parent; spacing: 0
         Rectangle {
@@ -560,9 +586,38 @@ FocusScope {
                         }
                         ToolbarButton {
                             id: shareButton; objectName: "shareButton"
-                            iconName: "share"; text: "Share map"
+                            iconName: "share"
+                            text: typeof share !== "undefined" && share && share.signedIn && share.unreadSharedMaps.length > 0
+                                ? "New shared maps" : "Share map"
                             checked: shareDialog.visible
-                            onClicked: { if (window.commitEditor("")) shareDialog.open() }
+                            onClicked: {
+                                if (typeof share !== "undefined" && share && share.signedIn && share.unreadSharedMaps.length > 0)
+                                    sharedMapNotifications.open()
+                                else if (window.commitEditor("")) shareDialog.open()
+                            }
+                            Rectangle {
+                                objectName: "shareNotificationBadge"
+                                visible: typeof share !== "undefined" && share && share.signedIn && share.unreadSharedMaps.length > 0
+                                width: Math.max(16, notificationCount.implicitWidth + 8)
+                                height: 16
+                                radius: 8
+                                anchors.right: parent.right
+                                anchors.top: parent.top
+                                anchors.rightMargin: -3
+                                anchors.topMargin: -3
+                                color: "#e16c62"
+                                border.color: ShellTheme.colors["#19242d"] || "#19242d"
+                                border.width: 1
+                                Text {
+                                    id: notificationCount
+                                    anchors.centerIn: parent
+                                    text: typeof share !== "undefined" && share
+                                        ? (share.unreadSharedMaps.length > 9 ? "9+" : share.unreadSharedMaps.length) : ""
+                                    color: "white"
+                                    font.pixelSize: 10
+                                    font.bold: true
+                                }
+                            }
                         }
                     }
                     RowLayout {

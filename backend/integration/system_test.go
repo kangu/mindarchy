@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
@@ -66,13 +67,89 @@ func TestAuthenticatedSharingAndWebSocketFlow(t *testing.T) {
 		t.Fatal("map ID missing")
 	}
 
+	eventsURL := strings.Replace(server.URL, "http://", "ws://", 1) + "/v1/events"
+	events, _, err := websocket.Dial(context.Background(), eventsURL, &websocket.DialOptions{HTTPClient: editor})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer events.Close(websocket.StatusNormalClosure, "")
+	if err := wsjson.Write(context.Background(), events, map[string]string{"type": "subscribe", "deviceId": "editor-device"}); err != nil {
+		t.Fatal(err)
+	}
+	var ready map[string]any
+	if err := wsjson.Read(context.Background(), events, &ready); err != nil || ready["type"] != "ready" {
+		t.Fatalf("events ready = %v, err = %v", ready, err)
+	}
+	otherDevice, _, err := websocket.Dial(context.Background(), eventsURL, &websocket.DialOptions{HTTPClient: editor})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer otherDevice.Close(websocket.StatusNormalClosure, "")
+	if err := wsjson.Write(context.Background(), otherDevice, map[string]string{"type": "subscribe", "deviceId": "other-device"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := wsjson.Read(context.Background(), otherDevice, &ready); err != nil || ready["type"] != "ready" {
+		t.Fatalf("other-device ready = %v, err = %v", ready, err)
+	}
+	ownerEvents, _, err := websocket.Dial(context.Background(), eventsURL, &websocket.DialOptions{HTTPClient: owner})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ownerEvents.Close(websocket.StatusNormalClosure, "")
+	if err := wsjson.Write(context.Background(), ownerEvents, map[string]string{"type": "subscribe", "deviceId": "owner-device"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := wsjson.Read(context.Background(), ownerEvents, &ready); err != nil || ready["type"] != "ready" {
+		t.Fatalf("owner-device ready = %v, err = %v", ready, err)
+	}
 	inviteBody, _ := json.Marshal(map[string]string{"account": string(me(t, editor, server.URL)), "role": "editor"})
 	response = doJSON(t, owner, http.MethodPost, server.URL+"/v1/maps/"+created.ID+"/invites", strings.NewReader(string(inviteBody)), 201)
 	var invite struct {
 		Token string `json:"token"`
 	}
 	decode(t, response, &invite)
-	doJSON(t, editor, http.MethodPost, server.URL+"/v1/invites/"+invite.Token+"/accept", strings.NewReader(`{}`), 200).Body.Close()
+	readCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	var notification map[string]any
+	if err := wsjson.Read(readCtx, events, &notification); err != nil {
+		t.Fatal(err)
+	}
+	if notification["type"] != "map_invitation" || notification["mapId"] != created.ID || notification["token"] != invite.Token {
+		t.Fatalf("map-invitation event = %v", notification)
+	}
+	if err := wsjson.Read(readCtx, otherDevice, &notification); err != nil {
+		t.Fatal(err)
+	}
+	if notification["type"] != "map_invitation" || notification["mapId"] != created.ID {
+		t.Fatalf("other-device map-invitation event = %v", notification)
+	}
+	ownerQuietCtx, ownerQuietCancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer ownerQuietCancel()
+	if err := wsjson.Read(ownerQuietCtx, ownerEvents, &notification); err == nil {
+		t.Fatalf("unrelated owner account received recipient's invitation: %v", notification)
+	}
+	acceptRequest, err := http.NewRequest(http.MethodPost, server.URL+"/v1/invites/"+invite.Token+"/accept", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	acceptRequest.Header.Set("X-Mindarchy-Device-ID", "editor-device")
+	acceptResponse, err := editor.Do(acceptRequest)
+	if err != nil || acceptResponse.StatusCode != http.StatusOK {
+		t.Fatalf("accept invite status = %v, err = %v", acceptResponse, err)
+	}
+	acceptResponse.Body.Close()
+	var shared map[string]any
+	if err := wsjson.Read(readCtx, otherDevice, &shared); err != nil {
+		t.Fatal(err)
+	}
+	if shared["type"] != "shared_map" || shared["mapId"] != created.ID || shared["role"] != "editor" {
+		t.Fatalf("shared-map event = %v", shared)
+	}
+	quietCtx, quietCancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer quietCancel()
+	if err := wsjson.Read(quietCtx, events, &shared); err == nil {
+		t.Fatalf("accepting device unexpectedly received duplicate event: %v", shared)
+	}
 
 	wsURL := strings.Replace(server.URL, "http://", "ws://", 1) + "/v1/maps/" + created.ID + "/live"
 	conn, _, err := websocket.Dial(context.Background(), wsURL, &websocket.DialOptions{HTTPClient: editor})

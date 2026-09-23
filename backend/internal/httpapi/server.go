@@ -33,6 +33,7 @@ type ProductionServer struct {
 	presenceTTLConfig time.Duration
 	liveMu            sync.Mutex
 	live              map[protocol.MapID]map[*livePeer]struct{}
+	accountEvents     map[protocol.AccountID]map[*livePeer]struct{}
 	presence          map[protocol.MapID]map[protocol.AccountID]time.Time
 	janitorStop       chan struct{}
 	janitorDone       chan struct{}
@@ -46,8 +47,9 @@ func WithPresenceTTL(ttl time.Duration) ServerOption {
 }
 
 type livePeer struct {
-	conn *websocket.Conn
-	mu   sync.Mutex
+	conn     *websocket.Conn
+	deviceID string
+	mu       sync.Mutex
 }
 
 func (p *livePeer) write(ctx context.Context, value any) error {
@@ -57,7 +59,7 @@ func (p *livePeer) write(ctx context.Context, value any) error {
 }
 
 func NewProductionServer(ready func(context.Context) error, verify *auth.Verifier, service *sharing.Service, session *auth.CouchSession, manager *rooms.Manager, options ...ServerOption) *ProductionServer {
-	server := &ProductionServer{ready: ready, verify: verify, sharing: service, session: session, rooms: manager, live: map[protocol.MapID]map[*livePeer]struct{}{}, presence: map[protocol.MapID]map[protocol.AccountID]time.Time{}, janitorStop: make(chan struct{}), janitorDone: make(chan struct{})}
+	server := &ProductionServer{ready: ready, verify: verify, sharing: service, session: session, rooms: manager, live: map[protocol.MapID]map[*livePeer]struct{}{}, accountEvents: map[protocol.AccountID]map[*livePeer]struct{}{}, presence: map[protocol.MapID]map[protocol.AccountID]time.Time{}, janitorStop: make(chan struct{}), janitorDone: make(chan struct{})}
 	for _, option := range options {
 		option(server)
 	}
@@ -186,6 +188,7 @@ func (s *ProductionServer) Handler() http.Handler {
 	mux.HandleFunc("/readyz", s.readyHandler)
 	mux.HandleFunc("/v1/me", s.meHandler)
 	mux.HandleFunc("/v1/auth/session", s.sessionLogin)
+	mux.HandleFunc("/v1/events", s.accountEventsHandler)
 	mux.HandleFunc("/v1/maps", s.mapsHandler)
 	mux.HandleFunc("/v1/maps/", s.mapHandler)
 	mux.HandleFunc("/v1/invites/", s.acceptInvite)
@@ -302,6 +305,11 @@ func (s *ProductionServer) mapHandler(w http.ResponseWriter, request *http.Reque
 			http.Error(w, "forbidden", 403)
 			return
 		}
+		recipient := s.sharing.ResolveAccountID(protocol.AccountID(body.Account))
+		s.broadcastAccount(recipient, "", map[string]any{
+			"type": "map_invitation", "mapId": entry.ID, "name": entry.Name,
+			"owner": entry.Owner, "role": body.Role, "token": token,
+		})
 		writeJSON(w, http.StatusCreated, map[string]string{"token": token})
 		return
 	}
@@ -472,7 +480,84 @@ func (s *ProductionServer) acceptInvite(w http.ResponseWriter, request *http.Req
 		http.NotFound(w, request)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"id": entry.ID, "role": entry.ACL[identity.Account]})
+	role := entry.ACL[identity.Account]
+	s.broadcastAccount(identity.Account, request.Header.Get("X-Mindarchy-Device-ID"), map[string]any{
+		"type": "shared_map", "mapId": entry.ID, "name": entry.Name, "owner": entry.Owner, "role": role,
+	})
+	writeJSON(w, http.StatusOK, map[string]any{"id": entry.ID, "role": role})
+}
+
+func (s *ProductionServer) accountEventsHandler(w http.ResponseWriter, request *http.Request) {
+	identity, ok := s.identity(request)
+	if !ok {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	conn, err := websocket.Accept(w, request, &websocket.AcceptOptions{OriginPatterns: []string{}})
+	if err != nil {
+		return
+	}
+	defer conn.Close(websocket.StatusNormalClosure, "")
+	conn.SetReadLimit(4096)
+	ctx := request.Context()
+	var subscribe struct {
+		Type     string `json:"type"`
+		DeviceID string `json:"deviceId"`
+	}
+	if err := wsjson.Read(ctx, conn, &subscribe); err != nil || subscribe.Type != "subscribe" || subscribe.DeviceID == "" {
+		_ = conn.Close(websocket.StatusPolicyViolation, "invalid subscription")
+		return
+	}
+	current, ok := s.identity(request)
+	if !ok || current.Account != identity.Account {
+		_ = conn.Close(websocket.StatusPolicyViolation, "authentication expired")
+		return
+	}
+	peer := &livePeer{conn: conn, deviceID: subscribe.DeviceID}
+	s.liveMu.Lock()
+	if s.accountEvents[identity.Account] == nil {
+		s.accountEvents[identity.Account] = map[*livePeer]struct{}{}
+	}
+	s.accountEvents[identity.Account][peer] = struct{}{}
+	s.liveMu.Unlock()
+	defer func() {
+		s.liveMu.Lock()
+		delete(s.accountEvents[identity.Account], peer)
+		if len(s.accountEvents[identity.Account]) == 0 {
+			delete(s.accountEvents, identity.Account)
+		}
+		s.liveMu.Unlock()
+	}()
+	_ = peer.write(ctx, map[string]any{"type": "ready"})
+	for {
+		var message struct {
+			Type string `json:"type"`
+		}
+		if err := wsjson.Read(ctx, conn, &message); err != nil {
+			return
+		}
+		current, ok := s.identity(request)
+		if !ok || current.Account != identity.Account {
+			_ = peer.write(ctx, map[string]string{"type": "rejected", "code": "authentication_expired"})
+			return
+		}
+		if message.Type != "keepalive" {
+			_ = peer.write(ctx, map[string]string{"type": "rejected", "code": "invalid_message"})
+			return
+		}
+	}
+}
+
+func (s *ProductionServer) broadcastAccount(account protocol.AccountID, excludeDeviceID string, event any) {
+	s.liveMu.Lock()
+	peers := make([]*livePeer, 0, len(s.accountEvents[account]))
+	for peer := range s.accountEvents[account] {
+		if peer.deviceID != excludeDeviceID {
+			peers = append(peers, peer)
+		}
+	}
+	s.liveMu.Unlock()
+	s.broadcastPeers(context.Background(), peers, event)
 }
 
 func (s *ProductionServer) meHandler(w http.ResponseWriter, request *http.Request) {

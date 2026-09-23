@@ -30,7 +30,7 @@ public:
     using ShareClient::ShareClient;
     void login(const QString &, const QString &) override {
         fakeSignedIn = true;
-        fakeAccount = "test-account";
+        if (fakeAccount.isEmpty()) fakeAccount = "test-account";
         emit signedInChanged();
     }
     void createMap(const QByteArray &, const QString &) override {
@@ -39,6 +39,14 @@ public:
     }
     void maps() override { emit mapsReady(); }
     QVariantList mapSummaries() const override { return fakeMaps; }
+    void upsertMapSummary(const QVariantMap &summary) override {
+        const QString id = summary.value("id").toString();
+        for (QVariant &entry : fakeMaps) {
+            if (entry.toMap().value("id").toString() == id) { entry = summary; emit mapsReady(); return; }
+        }
+        fakeMaps.append(summary);
+        emit mapsReady();
+    }
     void acceptInvite(const QString &token) override {
         acceptedTokens.append(token);
         emit inviteAccepted(acceptedMapId, acceptedRole);
@@ -87,6 +95,7 @@ public:
         emit committed(counter, clientUuid, counter, "own-hash", QByteArray(), "acct_abc");
     }
     void reject(const QString &code) { emit rejected(code); }
+    void shareMapEvent(const QJsonObject &event) { emit accountEventReceived(event); }
     void emitJoined() { emit joined(lastJoined, "owner"); }
 
     bool online = false;
@@ -605,6 +614,49 @@ private slots:
         QCOMPARE(maps.first().toMap().value("owner").toString(), QString("bo"));
         QCOMPARE(maps.first().toMap().value("role").toString(), QString("editor"));
         QCOMPARE(maps.last().toMap().value("role").toString(), QString("viewer"));
+        h.restore();
+    }
+
+    void newlySharedMapsBecomeOpenableNotifications() {
+        Harness h;
+        h.setup();
+        QVERIFY(h.loadDocument("shared-notification.omm"));
+        const QString server = "http://notification-test.local/" + QUuid::createUuid().toString(QUuid::WithoutBraces);
+        h.coordinator->chooseServer(server);
+        h.client->fakeAccount = "notification-test-account";
+        h.client->fakeMaps = {QVariantMap{{"id", "already-shared"}, {"name", "Existing"}}};
+        h.coordinator->signIn("notification-test-account", "secret");
+        QVERIFY(h.coordinator->unreadSharedMaps().isEmpty());
+
+        h.transport->shareMapEvent(QJsonObject{{"type", "shared_map"}, {"mapId", "new-share"},
+                                               {"name", "New project"}, {"owner", "bo"}, {"role", "editor"}});
+        QCOMPARE(h.coordinator->unreadSharedMaps().size(), 1);
+        QCOMPARE(h.coordinator->unreadSharedMaps().first().toMap().value("id").toString(), QString("new-share"));
+
+        h.coordinator->joinSharedMap("new-share");
+        QVERIFY(h.coordinator->unreadSharedMaps().isEmpty());
+        h.restore();
+    }
+
+    void invitationNotificationAcceptsAndOpensWithoutTypingCode() {
+        Harness h;
+        h.setup();
+        QVERIFY(h.loadDocument("invitation-notification.omm"));
+        h.coordinator->chooseServer("http://notification-test.local/" + QUuid::createUuid().toString(QUuid::WithoutBraces));
+        h.client->fakeAccount = "invitation-test-account";
+        h.coordinator->signIn("invitation-test-account", "secret");
+        h.transport->shareMapEvent(QJsonObject{{"type", "map_invitation"}, {"mapId", "m-invited"},
+                                               {"name", "Invited map"}, {"owner", "bo"}, {"role", "editor"},
+                                               {"token", "opaque-invite-token"}});
+        QCOMPARE(h.coordinator->unreadSharedMaps().size(), 1);
+        QCOMPARE(h.coordinator->unreadSharedMaps().first().toMap().value("inviteToken").toString(),
+                 QString("opaque-invite-token"));
+
+        h.client->acceptedMapId = "m-invited";
+        h.coordinator->acceptInvite("opaque-invite-token");
+        QCOMPARE(h.client->acceptedTokens, QStringList{"opaque-invite-token"});
+        QCOMPARE(h.transport->joins.last(), QString("m-invited"));
+        QVERIFY(h.coordinator->unreadSharedMaps().isEmpty());
         h.restore();
     }
 

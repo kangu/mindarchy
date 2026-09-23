@@ -1,5 +1,7 @@
 # Collaboration storage and live editing
 
+New shared maps now use [dedicated per-map databases](per-map-databases.md). The configured database remains the routing/membership catalog; existing maps retain legacy storage.
+
 ## Implemented changes
 
 - Shared-map listing uses the `mindarchy-membership-v1/by_account` view. It returns names, IDs, owner and the requesting account's role, without snapshots or other members' identities. The index handles legacy base64-encoded heads and new heads with explicit metadata. The first query builds the view; subsequent queries update it incrementally.

@@ -21,7 +21,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	store := couch.NewStore(settings.CouchURL, settings.CouchDatabase, settings.CouchUser, settings.CouchPassword)
+	store := couch.NewMapStore(settings.CouchURL, settings.CouchDatabase, settings.CouchUser, settings.CouchPassword)
 	indexCtx, cancelIndex := context.WithTimeout(context.Background(), settings.WriteTimeout)
 	if err := store.EnsureIndexes(indexCtx); err != nil {
 		cancelIndex()

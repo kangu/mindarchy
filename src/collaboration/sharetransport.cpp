@@ -15,6 +15,7 @@ constexpr int kBackoffBaseMs = 1000;
 constexpr int kBackoffCapMs = 30000;
 constexpr int kPingIntervalMs = 15000;
 constexpr int kPresenceIntervalMs = 5000;
+constexpr int kAccountEventsHeartbeatMs = 15000;
 
 QJsonObject changesObject(const QString &mapId, const QString &deviceId, quint64 counter,
                           const QString &hash, const QByteArray &changes) {
@@ -45,6 +46,16 @@ ShareTransport::ShareTransport(QObject *parent)
     connect(&m_presenceTimer, &QTimer::timeout, this, [this] {
         if (m_connected && !m_mapId.isEmpty()) sendPresence();
     });
+    m_accountEventsReconnectTimer.setSingleShot(true);
+    connect(&m_accountEventsReconnectTimer, &QTimer::timeout, this, [this] {
+        if (m_wantsAccountEvents && m_accountEventsSocket.state() == QAbstractSocket::UnconnectedState)
+            openAccountEventsSocket();
+    });
+    m_accountEventsHeartbeatTimer.setInterval(kAccountEventsHeartbeatMs);
+    connect(&m_accountEventsHeartbeatTimer, &QTimer::timeout, this, [this] {
+        if (m_accountEventsSocket.state() == QAbstractSocket::ConnectedState)
+            m_accountEventsSocket.sendTextMessage(QStringLiteral("{\"type\":\"keepalive\"}"));
+    });
     connect(&m_socket, &QWebSocket::connected, this, &ShareTransport::handleConnected);
     connect(&m_socket, &QWebSocket::textMessageReceived, this, &ShareTransport::handleMessage);
     connect(&m_socket, &QWebSocket::disconnected, this, [this] {
@@ -62,6 +73,16 @@ ShareTransport::ShareTransport(QObject *parent)
             if (!m_mapId.isEmpty()) scheduleReconnect();
         }
     });
+    connect(&m_accountEventsSocket, &QWebSocket::connected, this, &ShareTransport::handleAccountEventsConnected);
+    connect(&m_accountEventsSocket, &QWebSocket::textMessageReceived,
+            this, &ShareTransport::handleAccountEventsMessage);
+    connect(&m_accountEventsSocket, &QWebSocket::disconnected, this, [this] {
+        m_accountEventsHeartbeatTimer.stop();
+        scheduleAccountEventsReconnect();
+    });
+    connect(&m_accountEventsSocket, &QWebSocket::errorOccurred, this, [this](QAbstractSocket::SocketError) {
+        scheduleAccountEventsReconnect();
+    });
 }
 
 void ShareTransport::setBaseUrl(const QString &url) {
@@ -76,6 +97,31 @@ void ShareTransport::setBaseUrl(const QString &url) {
 
 void ShareTransport::setSessionCookie(const QString &value) {
     m_sessionCookie = value;
+}
+
+void ShareTransport::connectAccountEvents(const QString &deviceId) {
+    m_eventsDeviceId = deviceId;
+    m_wantsAccountEvents = !deviceId.isEmpty();
+    m_accountEventsBackoffMs = 1000;
+    m_accountEventsReconnectTimer.stop();
+    if (m_wantsAccountEvents && m_accountEventsSocket.state() == QAbstractSocket::UnconnectedState)
+        openAccountEventsSocket();
+}
+
+void ShareTransport::disconnectAccountEvents() {
+    m_wantsAccountEvents = false;
+    m_accountEventsReconnectTimer.stop();
+    m_accountEventsHeartbeatTimer.stop();
+    m_accountEventsSocket.abort();
+}
+
+void ShareTransport::reconnectAccountEvents() {
+    if (!m_wantsAccountEvents) return;
+    m_accountEventsReconnectTimer.stop();
+    m_accountEventsSocket.abort();
+    QTimer::singleShot(0, this, [this] {
+        if (m_wantsAccountEvents) openAccountEventsSocket();
+    });
 }
 
 void ShareTransport::join(const QString &mapId) {
@@ -134,6 +180,43 @@ QByteArray ShareTransport::encodeSubmit(const QString &mapId, const QString &dev
 
 QUrl ShareTransport::liveUrl(const QString &mapId) const {
     return QUrl(m_baseUrl + QStringLiteral("/v1/maps/%1/live?protocol=2").arg(mapId));
+}
+
+QUrl ShareTransport::accountEventsUrl() const {
+    return QUrl(m_baseUrl + QStringLiteral("/v1/events"));
+}
+
+void ShareTransport::openAccountEventsSocket() {
+    if (!m_wantsAccountEvents || m_baseUrl.isEmpty() || m_eventsDeviceId.isEmpty()) return;
+    QNetworkRequest request{accountEventsUrl()};
+    if (!m_sessionCookie.isEmpty()) {
+        const QNetworkCookie cookie(QByteArrayLiteral("AuthSession"), m_sessionCookie.toUtf8());
+        request.setHeader(QNetworkRequest::CookieHeader, QVariant::fromValue(QList<QNetworkCookie>{cookie}));
+    }
+    m_accountEventsSocket.open(request);
+}
+
+void ShareTransport::handleAccountEventsConnected() {
+    m_accountEventsBackoffMs = 1000;
+    const QJsonObject subscribe{{"type", "subscribe"}, {"deviceId", m_eventsDeviceId}};
+    m_accountEventsSocket.sendTextMessage(QString::fromUtf8(QJsonDocument(subscribe).toJson(QJsonDocument::Compact)));
+    m_accountEventsHeartbeatTimer.start();
+}
+
+void ShareTransport::handleAccountEventsMessage(const QString &message) {
+    const QJsonObject event = QJsonDocument::fromJson(message.toUtf8()).object();
+    if (event.value("type").toString() == QStringLiteral("shared_map") ||
+        event.value("type").toString() == QStringLiteral("map_invitation"))
+        emit accountEventReceived(event);
+    else if (event.value("type").toString() == QStringLiteral("rejected") &&
+             event.value("code").toString() == QStringLiteral("authentication_expired"))
+        m_accountEventsSocket.abort();
+}
+
+void ShareTransport::scheduleAccountEventsReconnect() {
+    if (!m_wantsAccountEvents || m_accountEventsReconnectTimer.isActive()) return;
+    m_accountEventsReconnectTimer.start(m_accountEventsBackoffMs);
+    m_accountEventsBackoffMs = qMin(m_accountEventsBackoffMs * 2, 30000);
 }
 
 void ShareTransport::openSocket(const QString &mapId) {

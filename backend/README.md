@@ -48,3 +48,10 @@ go vet ./...
 
 See [collaboration deployment and maintenance](../docs/collaboration-scaling.md)
 for the live protocol, maintenance commands and upgrade requirements.
+
+## Per-map storage
+
+New shared maps use `<owner_account_id>_<map_id>` databases. The configured database
+remains the catalog; existing maps stay readable in legacy storage. The CouchDB
+service account now needs database-creation and security-configuration privileges.
+See [per-map storage and deployment](../docs/per-map-databases.md).

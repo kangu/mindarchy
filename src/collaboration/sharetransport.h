@@ -17,6 +17,9 @@ public:
 
     Q_INVOKABLE virtual void setBaseUrl(const QString &url);
     Q_INVOKABLE virtual void setSessionCookie(const QString &value);
+    Q_INVOKABLE virtual void connectAccountEvents(const QString &deviceId);
+    Q_INVOKABLE virtual void disconnectAccountEvents();
+    Q_INVOKABLE virtual void reconnectAccountEvents();
     Q_INVOKABLE virtual void join(const QString &mapId);
     Q_INVOKABLE virtual void leave();
     Q_INVOKABLE virtual void submit(quint64 counter, const QString &hash, const QByteArray &changes);
@@ -39,6 +42,7 @@ signals:
     void committed(quint64 seq, QString deviceId, quint64 counter, QString hash, QByteArray state, QString sender);
     void presence(QStringList accounts);
     void rejected(QString code);
+    void accountEventReceived(QJsonObject event);
 
 private:
     QUrl liveUrl(const QString &mapId) const;
@@ -49,6 +53,11 @@ private:
     void scheduleReconnect();
     void resetBackoff();
     void sendPresence();
+    QUrl accountEventsUrl() const;
+    void openAccountEventsSocket();
+    void handleAccountEventsConnected();
+    void handleAccountEventsMessage(const QString &message);
+    void scheduleAccountEventsReconnect();
 
     QString m_baseUrl;
     QString m_sessionCookie;
@@ -58,9 +67,15 @@ private:
     bool m_connected = false;
     int m_protocol = 0;
     QWebSocket m_socket;
+    QWebSocket m_accountEventsSocket;
     QTimer m_reconnectTimer;
     QTimer m_pingTimer;
     QTimer m_presenceTimer;
+    QTimer m_accountEventsReconnectTimer;
+    QTimer m_accountEventsHeartbeatTimer;
     int m_backoffMs = 1000;
     QStringList m_accounts;
+    QString m_eventsDeviceId;
+    bool m_wantsAccountEvents = false;
+    int m_accountEventsBackoffMs = 1000;
 };

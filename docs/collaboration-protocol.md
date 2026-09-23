@@ -72,6 +72,32 @@ including submits.
 Identity and role are re-verified on every received message; a failed check
 answers `rejected` with code `access_revoked` and closes the socket.
 
+## Account sharing events
+
+Signed-in desktop clients also open `/v1/events` with the authenticated
+`AuthSession` cookie. The client starts the socket with
+`{"type":"subscribe","deviceId":"<installation-id>"}` and sends
+`{"type":"keepalive"}` every 15 seconds. The server authenticates the
+subscription and re-checks the account on each keepalive. Connections reconnect
+with exponential backoff; there is no periodic shared-map polling.
+
+When an owner invites an account that currently has an account-events socket,
+the server sends that account a `map_invitation` event containing the map ID,
+name, owner account, role and invitation token. The invitation remains
+account-bound and must still be accepted by the authenticated recipient. The
+desktop keeps the token in memory and accepts it when the recipient opens the
+notification; the recipient does not need to copy or type a link code. The
+acceptance response opens the map on that device. Other devices for the account
+receive `shared_map` after acceptance and can open the newly accessible map
+directly. The device that accepted the invitation is excluded from this second
+event to avoid a duplicate notification.
+
+Account events are delivered to active WebSocket connections and are not a
+durable inbox. If the recipient is offline when an invitation is sent, the
+existing invitation-code flow remains available. The desktop also loads the
+account's accessible map list when signing in or when the user explicitly
+refreshes the Share dialog.
+
 ## Two-peer network milestone
 
 The first executable milestone uses a loopback HTTP transport under

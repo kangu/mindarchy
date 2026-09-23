@@ -29,7 +29,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	store := couch.NewStore(settings.CouchURL, settings.CouchDatabase, settings.CouchUser, settings.CouchPassword)
+	store := couch.NewMapStore(settings.CouchURL, settings.CouchDatabase, settings.CouchUser, settings.CouchPassword)
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
 	id := protocol.MapID(*mapID)

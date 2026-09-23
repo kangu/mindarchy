@@ -30,10 +30,12 @@ class ShareCoordinator : public QObject {
     Q_PROPERTY(QStringList presence READ presence NOTIFY presenceChanged)
     Q_PROPERTY(QString mapId READ mapId NOTIFY mapChanged)
     Q_PROPERTY(QVariantList sharedMaps READ sharedMaps NOTIFY sharedMapsChanged)
+    Q_PROPERTY(QVariantList unreadSharedMaps READ unreadSharedMaps NOTIFY unreadSharedMapsChanged)
 public:
     explicit ShareCoordinator(Engine *engine, QObject *parent = nullptr);
     ShareCoordinator(Engine *engine, ShareClient *client, ShareTransport *transport,
                      ShareSettings *settings, QObject *parent = nullptr);
+    ~ShareCoordinator() override;
 
     bool rememberedLogin() const;
     bool reconnecting() const;
@@ -47,6 +49,7 @@ public:
     QStringList presence() const;
     QString mapId() const;
     QVariantList sharedMaps() const;
+    QVariantList unreadSharedMaps() const;
 
     Q_INVOKABLE void chooseServer(const QString &url);
     Q_INVOKABLE void signIn(const QString &name, const QString &password);
@@ -57,6 +60,8 @@ public:
     Q_INVOKABLE void joinSharedMap(const QString &mapId);
     Q_INVOKABLE void disconnectSharing();
     Q_INVOKABLE void refreshSharedMaps();
+    Q_INVOKABLE void clearSharedMapNotification(const QString &mapId);
+    Q_INVOKABLE void dismissSharedMapNotifications();
 
     QString deviceId() const;
     bool attachMapId(const QString &mapId);
@@ -76,6 +81,7 @@ signals:
     void presenceChanged();
     void mapChanged();
     void sharedMapsChanged();
+    void unreadSharedMapsChanged();
 
 private:
     void ensureSession();
@@ -96,6 +102,11 @@ private:
     void handleMapCreated(const QString &mapId);
     void handleInviteAccepted(const QString &mapId, const QString &role);
     void handleMapsReady();
+    void handleSharedMapEvent(const QJsonObject &event);
+    QString notificationSettingsKey() const;
+    void loadNotificationState();
+    void saveNotificationState();
+    void markSharedMapRead(const QString &mapId);
     void handleMapStateReady(const QString &mapId, const QByteArray &state, quint64 seq);
     void handleJoined(const QString &mapId, const QString &role);
     void handleCommitted(quint64 seq, const QString &deviceId, quint64 counter,
@@ -121,7 +132,12 @@ private:
     QString m_mapId;
     QString m_role;
     QString m_deviceId;
+    QString m_notificationDeviceId;
     QString m_shareStatus = "Offline";
+    QString m_notificationScope;
+    QSet<QString> m_knownSharedMapIds;
+    QSet<QString> m_unreadSharedMapIds;
+    QHash<QString, QVariantMap> m_pendingMapInvitations;
     quint64 m_deviceCounter = 0;
     QString m_pendingHash;
     QString m_lastQueuedHash;

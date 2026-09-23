@@ -74,6 +74,13 @@ func (s *Service) PersistMap(entry Map) error {
 	if !ok {
 		return nil
 	}
+	if initializer, ok := store.(interface {
+		InitializeMap(context.Context, protocol.MapID, protocol.AccountID, string) error
+	}); ok {
+		if err := initializer.InitializeMap(context.Background(), entry.ID, entry.Owner, entry.Name); err != nil {
+			return err
+		}
+	}
 	digest := sha256.Sum256(entry.Snapshot)
 	snapshotID := "map:" + string(entry.ID) + ":snapshot:" + hex.EncodeToString(digest[:])
 	if err := store.PutImmutable(context.Background(), snapshotID, entry.Snapshot); err != nil {
@@ -205,6 +212,10 @@ func (s *Service) resolveAccountID(account protocol.AccountID) protocol.AccountI
 		return resolver(string(account))
 	}
 	return account
+}
+
+func (s *Service) ResolveAccountID(account protocol.AccountID) protocol.AccountID {
+	return s.resolveAccountID(account)
 }
 
 func (s *Service) Invite(owner protocol.AccountID, id protocol.MapID, account protocol.AccountID, role string) (string, error) {
