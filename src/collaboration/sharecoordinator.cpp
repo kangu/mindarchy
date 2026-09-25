@@ -13,6 +13,7 @@
 #include "sharetransport.h"
 
 #include <QCryptographicHash>
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QJsonDocument>
@@ -188,11 +189,19 @@ QString ShareCoordinator::accountName() const { return m_client->accountName(); 
 
 QString ShareCoordinator::shareStatus() const { return m_shareStatus; }
 
-QStringList ShareCoordinator::presence() const { return m_presence; }
+QVariantList ShareCoordinator::presence() const { return m_presence; }
 
 QString ShareCoordinator::mapId() const { return m_mapId; }
 
 QVariantList ShareCoordinator::sharedMaps() const { return m_client->mapSummaries(); }
+
+QVariantList ShareCoordinator::recentSharedMaps() const {
+    if (!signedIn() && !(rememberedLogin() && reconnecting())) return {};
+    const QString key = recentSharedMapsSettingsKey();
+    if (key.isEmpty()) return {};
+    QSettings settings;
+    return settings.value(key).toList();
+}
 
 QVariantList ShareCoordinator::unreadSharedMaps() const {
     QVariantList unread;
@@ -213,6 +222,60 @@ QString ShareCoordinator::notificationSettingsKey() const {
     const QByteArray scope = QCryptographicHash::hash(
         (serverUrl() + QLatin1Char('\n') + accountName()).toUtf8(), QCryptographicHash::Sha256).toHex();
     return QStringLiteral("sharing/sharedMapNotifications/%1").arg(QString::fromLatin1(scope));
+}
+
+QString ShareCoordinator::recentSharedMapsSettingsKey() const {
+    const QString historyAccount = recentSharedMapsAccountName();
+    if (historyAccount.isEmpty()) return {};
+    const QByteArray scope = QCryptographicHash::hash(
+        (serverUrl() + QLatin1Char('\n') + historyAccount).toUtf8(), QCryptographicHash::Sha256).toHex();
+    return QStringLiteral("sharing/recentSharedMaps/%1").arg(QString::fromLatin1(scope));
+}
+
+QString ShareCoordinator::recentSharedMapsAccountName() const {
+    if (!accountName().isEmpty()) return accountName();
+    if (!rememberedLogin() || !reconnecting()) return {};
+    const QByteArray serverHash = QCryptographicHash::hash(serverUrl().toUtf8(), QCryptographicHash::Sha256).toHex();
+    QSettings settings;
+    return settings.value(QStringLiteral("sharing/recentSharedMapsLastAccount/%1").arg(QString::fromLatin1(serverHash))).toString();
+}
+
+void ShareCoordinator::recordRecentSharedMap(const QString &mapId) {
+    if (mapId.isEmpty() || serverUrl().isEmpty() || accountName().isEmpty()) return;
+    QVariantMap summary;
+    for (const QVariant &entry : m_client->mapSummaries()) {
+        const QVariantMap candidate = entry.toMap();
+        if (candidate.value("id", candidate.value("mapId")).toString() == mapId) {
+            summary = candidate;
+            break;
+        }
+    }
+    QString title = summary.value("name", summary.value("title")).toString().trimmed();
+    if (title.isEmpty()) title = m_engine->nodes().value(1).text.trimmed();
+    if (title.isEmpty()) title = mapId;
+    const QVariantMap item{{"serverUrl", serverUrl()}, {"accountName", accountName()}, {"mapId", mapId},
+                           {"name", title}, {"owner", summary.value("owner").toString()},
+                           {"role", summary.value("role", m_role).toString()},
+                           {"lastOpenedUtc", QDateTime::currentDateTimeUtc()}};
+    QSettings settings;
+    QVariantList entries = settings.value(recentSharedMapsSettingsKey()).toList();
+    bool found = false;
+    for (QVariant &entry : entries) {
+        if (entry.toMap().value("mapId").toString() == mapId) {
+            entry = item;
+            found = true;
+            break;
+        }
+    }
+    if (!found) entries.append(item);
+    std::stable_sort(entries.begin(), entries.end(), [](const QVariant &left, const QVariant &right) {
+        return left.toMap().value("lastOpenedUtc").toDateTime() >
+               right.toMap().value("lastOpenedUtc").toDateTime();
+    });
+    while (entries.size() > 15) entries.removeLast();
+    settings.setValue(recentSharedMapsSettingsKey(), entries);
+    settings.sync();
+    emit recentSharedMapsChanged();
 }
 
 void ShareCoordinator::loadNotificationState() {
@@ -261,6 +324,7 @@ void ShareCoordinator::chooseServer(const QString &url) {
     m_client->setBaseUrl(url);
     m_transport->setBaseUrl(url);
     emit serverChanged();
+    emit recentSharedMapsChanged();
 }
 
 void ShareCoordinator::signIn(const QString &name, const QString &password) {
@@ -428,6 +492,10 @@ void ShareCoordinator::handleSignedIn() {
         emit presenceChanged();
     } else {
         loadNotificationState();
+        const QByteArray serverHash = QCryptographicHash::hash(serverUrl().toUtf8(), QCryptographicHash::Sha256).toHex();
+        QSettings settings;
+        settings.setValue(QStringLiteral("sharing/recentSharedMapsLastAccount/%1").arg(QString::fromLatin1(serverHash)), accountName());
+        settings.sync();
         m_transport->setBaseUrl(serverUrl());
         m_transport->connectAccountEvents(m_notificationDeviceId);
         ensureSession();
@@ -439,6 +507,7 @@ void ShareCoordinator::handleSignedIn() {
         m_client->fetchMapState(m_mapId);
     }
     emit signedInChanged();
+    emit recentSharedMapsChanged();
 }
 
 void ShareCoordinator::handleMapCreated(const QString &mapId) {
@@ -540,16 +609,24 @@ void ShareCoordinator::handleSharedMapEvent(const QJsonObject &event) {
 void ShareCoordinator::handleMapStateReady(const QString &mapId, const QByteArray &state, quint64 seq) {
     if (mapId != m_mapId || m_live) return;
     if (m_transport->protocol() == 0 && (m_debounce.isActive() || (!m_visible.isEmpty() && m_visible != LiveOperations::normalize(m_engine->documentBytes())))) return;
-    applyRemote(state, seq, m_deviceCounter + 1);
+    if (!applyRemote(state, seq, m_deviceCounter + 1)) return;
+    recordRecentSharedMap(mapId);
+    emit sharedMapOpened(mapId, m_engine->nodes().value(1).text);
 }
 
-void ShareCoordinator::applyRemote(const QByteArray &state, quint64 seq, quint64 nextCounter) {
+bool ShareCoordinator::applyRemote(const QByteArray &state, quint64 seq, quint64 nextCounter) {
     m_bridge->beginRemoteApply();
-    m_engine->loadDocumentBytes(state, m_engine->documentPath());
+    const bool loaded = m_engine->loadDocumentBytes(state, m_engine->documentPath());
     m_bridge->endRemoteApply();
+    if (!loaded) {
+        setShareStatus("Could not open the shared map");
+        emit operationFailed(shareStatus());
+        return false;
+    }
     m_visible = LiveOperations::normalize(m_engine->documentBytes());
     m_lastQueuedHash = QString::fromLatin1(QCryptographicHash::hash(m_engine->documentBytes(), QCryptographicHash::Sha256).toHex());
     if (m_session) m_session->saveLocal(state, seq, nextCounter);
+    return true;
 }
 
 void ShareCoordinator::handleJoined(const QString &mapId, const QString &role) {
@@ -600,7 +677,7 @@ void ShareCoordinator::handleCommitted(quint64 seq, const QString &deviceId, qui
     applyRemote(state, seq, counter + 1);
 }
 
-void ShareCoordinator::handlePresence(const QStringList &accounts) {
+void ShareCoordinator::handlePresence(const QVariantList &accounts) {
     m_presence = accounts;
     emit presenceChanged();
 }
@@ -733,8 +810,13 @@ void ShareCoordinator::handleLiveMessage(const QJsonObject &message) {
                 m_session->clearOperation(r["id"].toString(), r["hash"].toString());
         }
     const auto state = QJsonDocument::fromJson(QByteArray::fromBase64(message["state"].toString().toLatin1())).object();
-    if (!state.contains("nodes") || !state.contains("props"))
+    if (!state.contains("nodes") || !state.contains("props")) {
+        if (type == "hello") {
+            setShareStatus("Invalid shared document");
+            emit operationFailed(shareStatus());
+        }
         return;
+    }
     m_baseline = state;
     m_revision = revision;
     auto overlay = m_baseline;
@@ -760,12 +842,17 @@ void ShareCoordinator::handleLiveMessage(const QJsonObject &message) {
     m_bridge->endRemoteApply();
     if (!loaded) {
         setShareStatus("Invalid shared document");
+        emit operationFailed(shareStatus());
         return;
     }
     m_visible = LiveOperations::normalize(m_engine->documentBytes());
     m_session->saveLocal(
         QJsonDocument(QJsonObject{{"liveProtocol", 2}, {"canonical", m_baseline}}).toJson(QJsonDocument::Compact),
         message["seq"].toInteger(), m_deviceCounter + 1);
+    if (type == "hello") {
+        recordRecentSharedMap(m_mapId);
+        emit sharedMapOpened(m_mapId, m_engine->nodes().value(1).text);
+    }
     setShareStatus(liveStatus());
 }
 

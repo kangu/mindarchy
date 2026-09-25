@@ -13,7 +13,7 @@ inline constexpr bool nativeMac = false;
 struct Command { const char *action; const char *label; int key; bool cycle; bool backwards; };
 inline constexpr Command commands[] = {
     {"new", "New tab", Qt::Key_T, false, false},
-    {"window", "New window", Qt::Key_N, false, false},
+    {"window", "Welcome window", Qt::Key_N, false, false},
     {"close", "Close tab", Qt::Key_W, false, false},
     {"next", "Next tab", Qt::Key_Tab, true, false},
     {"previous", "Previous tab", Qt::Key_Tab, true, true}

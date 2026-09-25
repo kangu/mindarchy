@@ -200,12 +200,24 @@ private slots:
         transport.join("map-1");
         QTRY_VERIFY(server.m_socket);
         QSignalSpy presenceSpy(&transport, &ShareTransport::presence);
-        server.sendJson({{"type", "presence"}, {"accounts", QJsonArray{"ada", "bo"}}});
+        server.sendJson({{"type", "presence"},
+                         {"participants", QJsonArray{
+                             QJsonObject{{"accountId", "acct-ada"}, {"name", "Ada Lovelace"}},
+                             QJsonObject{{"accountId", "acct-bo"}, {"name", "Bo"}}}},
+                         {"accounts", QJsonArray{"acct-ada", "acct-bo"}}});
         QTRY_COMPARE(presenceSpy.count(), 1);
-        QCOMPARE(presenceSpy.at(0).at(0).toStringList(), (QStringList{"ada", "bo"}));
+        const auto namedParticipants = presenceSpy.at(0).at(0).toList();
+        QCOMPARE(namedParticipants.size(), 2);
+        QCOMPARE(namedParticipants.at(0).toMap().value("id").toString(), QString("acct-ada"));
+        QCOMPARE(namedParticipants.at(0).toMap().value("name").toString(), QString("Ada Lovelace"));
+        QCOMPARE(namedParticipants.at(1).toMap().value("id").toString(), QString("acct-bo"));
+        QCOMPARE(namedParticipants.at(1).toMap().value("name").toString(), QString("Bo"));
         server.sendJson({{"type", "presence"}, {"accountId", "cy"}});
         QTRY_COMPARE(presenceSpy.count(), 2);
-        QCOMPARE(presenceSpy.at(1).at(0).toStringList(), (QStringList{"ada", "bo", "cy"}));
+        const auto mergedParticipants = presenceSpy.at(1).at(0).toList();
+        QCOMPARE(mergedParticipants.size(), 3);
+        QCOMPARE(mergedParticipants.last().toMap().value("id").toString(), QString("cy"));
+        QCOMPARE(mergedParticipants.last().toMap().value("name").toString(), QString("cy"));
     }
     void presenceHeartbeatEveryFiveSeconds() {
         StubLiveServer server;

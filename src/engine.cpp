@@ -108,7 +108,8 @@ Engine::Engine(QObject *parent, InitialContent content) : QObject(parent) {
 }
 Engine::State Engine::state() const {
     return {m_nodes,  m_connections, m_layout, m_spacing, m_branchStyle, m_themeId,
-            m_manual, m_selected,    m_nextId, m_selection};
+            m_manual, m_selected,    m_nextId, m_selection, m_handoffSessions,
+            m_handoffCollectionId, m_codingSessionVisualStates};
 }
 void Engine::restore(const State &s) {
     ++m_documentRevision;
@@ -122,6 +123,9 @@ void Engine::restore(const State &s) {
     m_selected = s.selected;
     m_nextId = s.nextId;
     m_selection = s.selection;
+    m_handoffSessions = s.handoffSessions;
+    m_handoffCollectionId = s.handoffCollectionId;
+    m_codingSessionVisualStates = s.codingSessionVisualStates;
     m_error.clear();
     rebuild();
 }
@@ -509,6 +513,63 @@ void Engine::add(int parent, int after, QString kind, QString dateView, std::opt
     if(kind=="text") emit editRequested(n.id);
 }
 void Engine::addChild() { add(m_selected); }
+bool Engine::loadWelcomeTemplate(const QString &templateId) {
+    const auto root = m_nodes.value(1);
+    if (m_nodes.size() != 1 || m_nextId != 2 || root.text != QStringLiteral("Central idea") ||
+        edited() || !m_documentPath.isEmpty())
+        return false;
+    if (templateId == QStringLiteral("client-planner"))
+        return buildClientPlanner();
+    if (templateId == QStringLiteral("meeting-agenda"))
+        return buildMeetingAgenda();
+    return false;
+}
+bool Engine::buildClientPlanner() {
+    auto addNamed = [this](int parent, const QString &name) {
+        select(parent);
+        addChild();
+        const int id = selectedId();
+        if (!setText(id, name))
+            return -1;
+        return id;
+    };
+    if (!setText(1, QStringLiteral("Client planner")))
+        return false;
+    const int client = addNamed(1, QStringLiteral("Client"));
+    const int hours = addNamed(1, QStringLiteral("Work hours"));
+    const int agendas = addNamed(1, QStringLiteral("Meeting agendas"));
+    const int followUps = addNamed(1, QStringLiteral("Follow-ups"));
+    if (client < 0 || hours < 0 || agendas < 0 || followUps < 0)
+        return false;
+    if (addNamed(client, QStringLiteral("Contacts")) < 0 ||
+        addNamed(client, QStringLiteral("Goals")) < 0)
+        return false;
+    for (const auto &label : {QStringLiteral("Upcoming meetings"), QStringLiteral("Agenda items"),
+                              QStringLiteral("Decisions"), QStringLiteral("Follow-ups")})
+        if (addNamed(agendas, label) < 0)
+            return false;
+    select(1);
+    return true;
+}
+bool Engine::buildMeetingAgenda() {
+    auto addNamed = [this](int parent, const QString &name) {
+        select(parent);
+        addChild();
+        const int id = selectedId();
+        if (!setText(id, name))
+            return -1;
+        return id;
+    };
+    if (!setText(1, QStringLiteral("Meeting agenda")))
+        return false;
+    for (const auto &label : {QStringLiteral("Purpose"), QStringLiteral("Attendees"),
+                              QStringLiteral("Agenda items"), QStringLiteral("Decisions"),
+                              QStringLiteral("Action items")})
+        if (addNamed(1, label) < 0)
+            return false;
+    select(1);
+    return true;
+}
 void Engine::addChildFromPointer(int parent, std::optional<QPointF> position) {
     add(parent, -1, "text", "week", position, true);
 }
@@ -853,6 +914,261 @@ void Engine::moveManual(int id, double dx, double dy) {
     m_nodes[id].manualOffset = next;
     rebuild();
 }
+
+int Engine::handoffSessionRoot(const QString &sessionId) const {
+    const int rootId = m_handoffSessions.value(sessionId).toObject().value(QStringLiteral("rootId")).toInt(0);
+    return m_nodes.contains(rootId) ? rootId : 0;
+}
+
+int Engine::handoffNodeId(const QString &sessionId, const QString &nodeKey) const {
+    const QJsonObject session = m_handoffSessions.value(sessionId).toObject();
+    const int id = session.value(QStringLiteral("nodeIds")).toObject().value(nodeKey).toInt(0);
+    const int rootId = session.value(QStringLiteral("rootId")).toInt(0);
+    for (int current = id, depth = 0; current > 0 && depth <= MaxDepth; current = m_nodes.value(current).parent, ++depth) {
+        if (current == rootId) return id;
+        if (!m_nodes.contains(current)) break;
+    }
+    return 0;
+}
+
+bool Engine::applyHandoffEvent(const mindarchy::HandoffEvent &event, QString *error) {
+    auto reject = [this, error](const QString &message) {
+        if (error) *error = message;
+        fail(message);
+        return false;
+    };
+    if (error) error->clear();
+    if (event.sessionId.trimmed().isEmpty() || event.sessionId.size() > 128
+        || event.eventId.trimmed().isEmpty() || event.eventId.size() > 128 || event.sequence < 1)
+        return reject(QStringLiteral("Invalid handoff event identity or sequence."));
+
+    QJsonObject session = m_handoffSessions.value(event.sessionId).toObject();
+    if (event.type == mindarchy::HandoffEventType::Started) {
+        if (session.isEmpty() && event.sequence != 1)
+            return reject(QStringLiteral("A coding session must start at sequence 1."));
+        if (!session.isEmpty()) {
+            const QJsonArray eventIds = session.value(QStringLiteral("eventIds")).toArray();
+            if (eventIds.contains(event.eventId)) return true;
+            return reject(QStringLiteral("Coding session already exists."));
+        }
+        if (event.taskTitle.trimmed().isEmpty() || event.taskTitle.size() > MaxText
+            || event.requestSummary.size() > MaxText)
+            return reject(QStringLiteral("Started event requires a bounded task title."));
+    } else {
+        if (session.isEmpty())
+            return reject(QStringLiteral("Unknown coding session."));
+        const int rootId = session.value(QStringLiteral("rootId")).toInt(0);
+        if (!m_nodes.contains(rootId) || m_nodes.value(rootId).parent != m_handoffCollectionId)
+            return reject(QStringLiteral("Coding session branch was removed from this map."));
+        const QJsonArray eventIds = session.value(QStringLiteral("eventIds")).toArray();
+        if (eventIds.contains(event.eventId)) return true;
+        if (session.value(QStringLiteral("terminal")).toBool())
+            return reject(QStringLiteral("Coding session is already complete."));
+        if (event.sequence <= session.value(QStringLiteral("lastSequence")).toInt())
+            return reject(QStringLiteral("Stale coding session sequence."));
+    }
+
+    QJsonObject nodeIds = session.value(QStringLiteral("nodeIds")).toObject();
+    const int sessionRootId = session.value(QStringLiteral("rootId")).toInt(0);
+    for (auto it = nodeIds.begin(); it != nodeIds.end();) {
+        if (it.key() == QStringLiteral("session.root")) { ++it; continue; }
+        const int id = it.value().toInt(0);
+        bool belongs = false;
+        for (int current = id, depth = 0; current > 0 && depth <= MaxDepth; current = m_nodes.value(current).parent, ++depth) {
+            if (current == sessionRootId) { belongs = true; break; }
+            if (!m_nodes.contains(current)) break;
+        }
+        if (!belongs) it = nodeIds.erase(it);
+        else ++it;
+    }
+    QSet<QString> eventKeys;
+    if (event.nodes.size() > 128)
+        return reject(QStringLiteral("Too many nodes in handoff event."));
+    for (const auto &node : event.nodes) {
+        if (node.key.trimmed().isEmpty() || node.key.size() > 128 || node.parentKey.trimmed().isEmpty()
+            || node.parentKey.size() > 128 || node.text.trimmed().isEmpty() || node.text.size() > MaxText
+            || node.status.size() > MaxText || eventKeys.contains(node.key))
+            return reject(QStringLiteral("Invalid or duplicate handoff node."));
+        eventKeys.insert(node.key);
+    }
+    for (const auto &node : event.nodes) {
+        if (!nodeIds.contains(node.parentKey) && !eventKeys.contains(node.parentKey)
+            && !QStringList{QStringLiteral("section.summary"), QStringLiteral("section.progress"),
+                            QStringLiteral("section.review"), QStringLiteral("section.changes"),
+                            QStringLiteral("section.validation"), QStringLiteral("section.risks"),
+                            QStringLiteral("section.followups")}.contains(node.parentKey))
+            return reject(QStringLiteral("Unknown parent key in handoff node."));
+        if (node.parentKey.startsWith(QStringLiteral("section.")) && !nodeIds.contains(node.parentKey))
+            return reject(QStringLiteral("The requested coding session section is no longer in this branch."));
+    }
+    QVector<mindarchy::HandoffNode> orderedNodes;
+    QVector<mindarchy::HandoffNode> pendingNodes = event.nodes;
+    while (!pendingNodes.isEmpty()) {
+        bool moved = false;
+        for (auto it = pendingNodes.begin(); it != pendingNodes.end();) {
+            const QString &parentKey = it->parentKey;
+            const bool section = QStringList{QStringLiteral("section.summary"), QStringLiteral("section.progress"),
+                QStringLiteral("section.review"), QStringLiteral("section.changes"),
+                QStringLiteral("section.validation"), QStringLiteral("section.risks"),
+                QStringLiteral("section.followups")}.contains(parentKey);
+            if ((section && nodeIds.contains(parentKey)) || nodeIds.contains(parentKey)
+                || std::any_of(orderedNodes.cbegin(), orderedNodes.cend(), [&parentKey](const auto &candidate) { return candidate.key == parentKey; })) {
+                orderedNodes.append(*it);
+                it = pendingNodes.erase(it);
+                moved = true;
+            } else {
+                ++it;
+            }
+        }
+        if (!moved)
+            return reject(QStringLiteral("Handoff node parents contain an unresolved reference or cycle."));
+    }
+
+    QHash<int, QRectF> previousRects;
+    if (m_manual)
+        for (auto it = m_nodes.cbegin(); it != m_nodes.cend(); ++it)
+            previousRects.insert(it.key(), it->rect);
+    checkpoint();
+    auto addNode = [this](int parent, const QString &text, const QString &notes = QString()) {
+        MapNode node;
+        node.id = m_nextId++;
+        node.parent = parent;
+        node.text = text;
+        node.notes = notes;
+        m_nodes.insert(node.id, node);
+        m_nodes[parent].children.append(node.id);
+        return node.id;
+    };
+
+    if (event.type == mindarchy::HandoffEventType::Started) {
+        if (!m_handoffCollectionId || !m_nodes.contains(m_handoffCollectionId)) {
+            for (int child : m_nodes.value(1).children) {
+                if (m_nodes.value(child).text == QStringLiteral("Coding Sessions")) {
+                    m_handoffCollectionId = child;
+                    break;
+                }
+            }
+        if (!m_handoffCollectionId)
+                m_handoffCollectionId = addNode(1, QStringLiteral("Coding Sessions"));
+        }
+        const int rootId = addNode(m_handoffCollectionId, event.taskTitle, QStringLiteral("In progress"));
+        m_codingSessionVisualStates.insert(rootId, CodingSessionVisualState::Running);
+        nodeIds.insert(QStringLiteral("session.root"), rootId);
+        const QList<QPair<QString, QString>> sections = {
+            {QStringLiteral("section.summary"), QStringLiteral("Summary")},
+            {QStringLiteral("section.progress"), QStringLiteral("Progress")},
+            {QStringLiteral("section.review"), QStringLiteral("Review")},
+            {QStringLiteral("section.changes"), QStringLiteral("Changes")},
+            {QStringLiteral("section.validation"), QStringLiteral("Validation")},
+            {QStringLiteral("section.risks"), QStringLiteral("Risks")},
+            {QStringLiteral("section.followups"), QStringLiteral("Follow-ups")}
+        };
+        for (const auto &section : sections)
+            nodeIds.insert(section.first, addNode(rootId, section.second));
+        if (!event.requestSummary.trimmed().isEmpty())
+            nodeIds.insert(QStringLiteral("summary.request"),
+                           addNode(nodeIds.value(QStringLiteral("section.summary")).toInt(), event.requestSummary));
+        QJsonArray eventIds{event.eventId};
+        session = {{QStringLiteral("rootId"), rootId}, {QStringLiteral("nodeIds"), nodeIds},
+                   {QStringLiteral("lastSequence"), event.sequence}, {QStringLiteral("eventIds"), eventIds},
+                   {QStringLiteral("terminal"), false}};
+        m_handoffSessions.insert(event.sessionId, session);
+    } else if (event.type == mindarchy::HandoffEventType::Progress) {
+        for (const auto &node : orderedNodes) {
+            const int parentId = nodeIds.value(node.parentKey).toInt();
+            if (nodeIds.contains(node.key)) {
+                const int id = nodeIds.value(node.key).toInt();
+                m_nodes[id].text = node.text;
+                m_nodes[id].notes = node.status.isEmpty() ? QString() : QStringLiteral("Status: ") + node.status;
+            } else {
+                const int id = addNode(parentId, node.text,
+                    node.status.isEmpty() ? QString() : QStringLiteral("Status: ") + node.status);
+                nodeIds.insert(node.key, id);
+            }
+        }
+        session.insert(QStringLiteral("nodeIds"), nodeIds);
+        session.insert(QStringLiteral("lastSequence"), event.sequence);
+        QJsonArray eventIds = session.value(QStringLiteral("eventIds")).toArray();
+        eventIds.append(event.eventId);
+        while (eventIds.size() > 256) eventIds.removeFirst();
+        session.insert(QStringLiteral("eventIds"), eventIds);
+        m_handoffSessions.insert(event.sessionId, session);
+    } else {
+        const int rootId = session.value(QStringLiteral("rootId")).toInt();
+        if (m_codingSessionVisualStates.contains(rootId)) {
+            if (event.type == mindarchy::HandoffEventType::Completed)
+                m_codingSessionVisualStates.insert(rootId, CodingSessionVisualState::Completed);
+            else
+                m_codingSessionVisualStates.remove(rootId);
+        }
+        m_nodes[rootId].notes = event.type == mindarchy::HandoffEventType::Completed
+            ? QStringLiteral("Completed") : QStringLiteral("Cancelled");
+        if (event.type == mindarchy::HandoffEventType::Completed) {
+            const QList<QPair<QString, QString>> reviewFields = {
+                {QStringLiteral("summary"), QStringLiteral("section.review")},
+                {QStringLiteral("changes"), QStringLiteral("section.changes")},
+                {QStringLiteral("validation"), QStringLiteral("section.validation")},
+                {QStringLiteral("risks"), QStringLiteral("section.risks")},
+                {QStringLiteral("followUps"), QStringLiteral("section.followups")}
+            };
+            for (const auto &field : reviewFields) {
+                const QJsonValue value = event.review.value(field.first);
+                if (value.isUndefined() || value.isNull()) continue;
+                const int parent = nodeIds.value(field.second).toInt();
+                auto writeReviewValue = [&](const QString &key, const QString &text) {
+                    if (text.trimmed().isEmpty() || text.size() > MaxText) return;
+                    if (nodeIds.contains(key)) m_nodes[nodeIds.value(key).toInt()].text = text;
+                    else nodeIds.insert(key, addNode(parent, text));
+                };
+                if (value.isArray()) {
+                    const QJsonArray items = value.toArray();
+                    if (items.size() > 128) continue;
+                    for (int i = 0; i < items.size(); ++i) {
+                        QString text = items[i].isString() ? items[i].toString()
+                            : QString::fromUtf8(QJsonDocument(items[i].toObject()).toJson(QJsonDocument::Compact));
+                        writeReviewValue(QStringLiteral("review.") + field.first + QLatin1Char('.') + QString::number(i), text);
+                    }
+                } else {
+                    writeReviewValue(QStringLiteral("review.") + field.first, value.toString());
+                }
+            }
+        }
+        session.insert(QStringLiteral("nodeIds"), nodeIds);
+        session.insert(QStringLiteral("lastSequence"), event.sequence);
+        session.insert(QStringLiteral("terminal"), true);
+        QJsonArray eventIds = session.value(QStringLiteral("eventIds")).toArray();
+        eventIds.append(event.eventId);
+        while (eventIds.size() > 256) eventIds.removeFirst();
+        session.insert(QStringLiteral("eventIds"), eventIds);
+        m_handoffSessions.insert(event.sessionId, session);
+    }
+
+    rebuild();
+    if (m_manual && !previousRects.isEmpty()) {
+        QVector<int> ordered = m_visible;
+        std::sort(ordered.begin(), ordered.end(), [this](int a, int b) { return m_nodes.value(a).depth < m_nodes.value(b).depth; });
+        const QPointF rootTarget = previousRects.value(1).center();
+        for (int id : ordered) {
+            if (!previousRects.contains(id)) continue;
+            const int parentId = m_nodes.value(id).parent;
+            if (parentId < 0) {
+                m_nodes[id].manualOffset = previousRects.value(id).topLeft() - m_layoutRects.value(id).topLeft();
+                continue;
+            }
+            const QPointF parentTarget = previousRects.contains(parentId)
+                ? previousRects.value(parentId).center() : m_nodes.value(parentId).rect.center();
+            QPointF desired = previousRects.value(id).center() - parentTarget;
+            QPointF base = m_layoutRects.value(id).center() - m_layoutRects.value(parentId).center();
+            const bool mirror = parentId != 1 && parentTarget.x() < rootTarget.x();
+            if (mirror) desired.setX(-desired.x());
+            m_nodes[id].manualOffset = desired - base;
+        }
+        rebuild();
+    }
+    if (error) error->clear();
+    return true;
+}
+
 QByteArray Engine::documentBytes(QString destination) const {
     if(destination.isEmpty()) destination=m_documentPath;
     QJsonArray nodes;
@@ -892,6 +1208,30 @@ QByteArray Engine::documentBytes(QString destination) const {
         {"connections", connections}, {"format", "mindarchy"}, {"version", 1},
         {"layout", m_layout},         {"spacing", m_spacing},    {"branchStyle", m_branchStyle},
         {"themeId", m_themeId},       {"manual", m_manual},      {"nodes", nodes}};
+    QJsonObject serializableSessions;
+    for (auto it = m_handoffSessions.begin(); it != m_handoffSessions.end(); ++it) {
+        QJsonObject session = it.value().toObject();
+        const int rootId = session.value(QStringLiteral("rootId")).toInt(0);
+        if (!m_nodes.contains(rootId) || m_nodes.value(rootId).parent != m_handoffCollectionId
+            || !m_nodes.contains(m_handoffCollectionId) || m_nodes.value(m_handoffCollectionId).parent != 1)
+            continue;
+        QJsonObject nodeIds;
+        const QJsonObject originalIds = session.value(QStringLiteral("nodeIds")).toObject();
+        for (auto nodeIt = originalIds.begin(); nodeIt != originalIds.end(); ++nodeIt) {
+            if (nodeIt.key() == QStringLiteral("session.root")) { nodeIds.insert(nodeIt.key(), rootId); continue; }
+            const int id = nodeIt.value().toInt(0);
+            for (int current = id, depth = 0; current > 0 && depth <= MaxDepth; current = m_nodes.value(current).parent, ++depth) {
+                if (current == rootId) { nodeIds.insert(nodeIt.key(), id); break; }
+                if (!m_nodes.contains(current)) break;
+            }
+        }
+        session.insert(QStringLiteral("nodeIds"), nodeIds);
+        serializableSessions.insert(it.key(), session);
+    }
+    if (!serializableSessions.isEmpty()) {
+        obj.insert(QStringLiteral("codingSessions"), serializableSessions);
+        obj.insert(QStringLiteral("codingCollectionId"), m_handoffCollectionId);
+    }
     return QJsonDocument(obj).toJson();
 }
 bool Engine::hasUnsavedChanges() const {
@@ -1092,6 +1432,46 @@ bool Engine::loadDocumentBytes(const QByteArray &bytes, const QString &path) {
     }
     if (visited.size() != candidate.size())
         return fail("Document contains disconnected nodes.");
+    QJsonObject handoffSessions = obj.value(QStringLiteral("codingSessions")).toObject();
+    int handoffCollectionId = obj.value(QStringLiteral("codingCollectionId")).toInt(0);
+    if (obj.contains(QStringLiteral("codingSessions")) && !obj.value(QStringLiteral("codingSessions")).isObject())
+        return fail("Invalid coding session metadata.");
+    if (handoffSessions.size() > 1000)
+        return fail("Too many coding sessions.");
+    if (!handoffSessions.isEmpty() && (!candidate.contains(handoffCollectionId)
+        || candidate.value(handoffCollectionId).parent != 1))
+        return fail("Invalid coding session collection.");
+    for (auto sessionIt = handoffSessions.begin(); sessionIt != handoffSessions.end(); ++sessionIt) {
+        if (!sessionIt.value().isObject())
+            return fail("Invalid coding session record.");
+        const QJsonObject session = sessionIt.value().toObject();
+        const int rootId = session.value(QStringLiteral("rootId")).toInt(0);
+        const QJsonObject nodeIds = session.value(QStringLiteral("nodeIds")).toObject();
+        const QJsonArray eventIds = session.value(QStringLiteral("eventIds")).toArray();
+        const int lastSequence = session.value(QStringLiteral("lastSequence")).toInt(0);
+        if (!candidate.contains(rootId) || candidate.value(rootId).parent != handoffCollectionId
+            || !session.value(QStringLiteral("nodeIds")).isObject()
+            || !session.value(QStringLiteral("eventIds")).isArray() || eventIds.size() > 256
+            || lastSequence < 1 || !session.value(QStringLiteral("terminal")).isBool())
+            return fail("Invalid coding session references.");
+        for (auto nodeIt = nodeIds.begin(); nodeIt != nodeIds.end(); ++nodeIt) {
+            if (nodeIt.key().isEmpty() || !nodeIt.value().isDouble())
+                return fail("Invalid coding session node key.");
+            int id = nodeIt.value().toInt(0);
+            if (!candidate.contains(id))
+                return fail("Coding session node is missing.");
+            bool belongs = false;
+            for (int parent = id, depth = 0; parent > 0 && depth <= MaxDepth; parent = candidate.value(parent).parent, ++depth) {
+                if (parent == rootId) { belongs = true; break; }
+            }
+            if (!belongs)
+                return fail("Coding session node is outside its session branch.");
+        }
+        for (const QJsonValue &eventId : eventIds) {
+            if (!eventId.isString() || eventId.toString().isEmpty() || eventId.toString().size() > 128)
+                return fail("Invalid coding session event identity.");
+        }
+    }
     QVector<QPair<int, int>> connections;
     QSet<QString> edgeKeys;
     if (obj.contains("connections") && !obj["connections"].isArray())
@@ -1116,8 +1496,11 @@ bool Engine::loadDocumentBytes(const QByteArray &bytes, const QString &path) {
     checkpoint();
     m_textCache = std::move(candidateMeasurements);
     m_connections = connections;
+    m_codingSessionVisualStates.clear();
     emit documentOpening();
     m_nodes = std::move(candidate);
+    m_handoffSessions = std::move(handoffSessions);
+    m_handoffCollectionId = handoffCollectionId;
     m_nextId = nextId;
     m_layout = layout;
     m_spacing = spacing;

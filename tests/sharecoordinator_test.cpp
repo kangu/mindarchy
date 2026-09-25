@@ -166,6 +166,98 @@ private:
     }
 
 private slots:
+    void recentSharedMapsPersistAfterSuccessfulInitialStateAndStayScoped() {
+        Harness h;
+        QVERIFY(h.setup());
+        QVERIFY(h.loadDocument("recent-shared-map.omm"));
+        const QString server = "http://recent-map-test.local/" + QUuid::createUuid().toString(QUuid::WithoutBraces);
+        const QString account = "recent-map-account";
+        h.coordinator->chooseServer(server);
+        h.client->fakeAccount = account;
+        h.client->fakeMaps.clear();
+        for (int i = 0; i < 16; ++i)
+            h.client->fakeMaps.append(QVariantMap{{"id", QString("recent-%1").arg(i)},
+                                                   {"name", QString("Map %1").arg(i)},
+                                                   {"owner", "Ada"}, {"role", "editor"}});
+        h.coordinator->signIn(account, "secret");
+        const QByteArray validState = h.engine.documentBytes();
+        QVERIFY(h.coordinator->recentSharedMaps().isEmpty());
+        for (int i = 0; i < 16; ++i) {
+            const QString mapId = QString("recent-%1").arg(i);
+            h.coordinator->joinSharedMap(mapId);
+            h.coordinator->handleMapStateReadyForTest(mapId, validState, quint64(i + 1));
+            h.pump(2);
+        }
+        const QVariantList entries = h.coordinator->recentSharedMaps();
+        QCOMPARE(entries.size(), 15);
+        QCOMPARE(entries.first().toMap().value("mapId").toString(), QString("recent-15"));
+        const QVariantMap latest = entries.first().toMap();
+        QCOMPARE(latest.value("serverUrl").toString(), server);
+        QCOMPARE(latest.value("accountName").toString(), account);
+        QCOMPARE(latest.value("name").toString(), QString("Map 15"));
+        QCOMPARE(latest.value("owner").toString(), QString("Ada"));
+        QCOMPARE(latest.value("role").toString(), QString("editor"));
+        QVERIFY(latest.value("lastOpenedUtc").toDateTime().isValid());
+
+        h.coordinator->joinSharedMap("recent-15");
+        h.coordinator->handleMapStateReadyForTest("recent-15", validState, 20);
+        const auto afterRepeat = h.coordinator->recentSharedMaps();
+        QCOMPARE(afterRepeat.size(), 15);
+        int duplicateCount = 0;
+        for (const auto &entry : afterRepeat)
+            if (entry.toMap().value("mapId").toString() == QString("recent-15")) ++duplicateCount;
+        QCOMPARE(duplicateCount, 1);
+
+        h.coordinator->joinSharedMap("invalid-map");
+        h.coordinator->handleMapStateReadyForTest("invalid-map", QByteArray("not a map"), 21);
+        QCOMPARE(h.coordinator->recentSharedMaps().size(), 15);
+        for (const auto &entry : h.coordinator->recentSharedMaps())
+            QVERIFY(entry.toMap().value("mapId").toString() != QString("invalid-map"));
+
+        Engine reopenedEngine(nullptr, Engine::InitialContent::Blank);
+        auto *reopenedClient = new FakeClient;
+        reopenedClient->fakeAccount = account;
+        ShareCoordinator reopened(&reopenedEngine, reopenedClient, new FakeTransport, new ShareSettings);
+        reopened.chooseServer(server);
+        reopened.signIn(account, "secret");
+        QCOMPARE(reopened.recentSharedMaps().size(), 15);
+
+        Engine otherEngine(nullptr, Engine::InitialContent::Blank);
+        auto *otherClient = new FakeClient;
+        otherClient->fakeAccount = "different-account";
+        auto *otherTransport = new FakeTransport;
+        ShareCoordinator other(&otherEngine, otherClient, otherTransport, new ShareSettings);
+        other.chooseServer(server);
+        other.signIn("different-account", "secret");
+        QVERIFY(other.recentSharedMaps().isEmpty());
+        h.restore();
+    }
+    void liveHelloRecordsSharedMapOnlyAfterApplyingItsSnapshot() {
+        Harness h;
+        QVERIFY(h.setup());
+        QVERIFY(h.loadDocument("live-recent-shared-map.omm"));
+        const QString server = "http://live-recent-test.local/" + QUuid::createUuid().toString(QUuid::WithoutBraces);
+        h.coordinator->chooseServer(server);
+        h.client->fakeAccount = "live-recent-account";
+        h.client->fakeMaps = {QVariantMap{{"id", "live-recent"}, {"name", "Live shared map"},
+                                          {"owner", "Grace"}, {"role", "editor"}}};
+        h.coordinator->signIn("live-recent-account", "secret");
+        h.coordinator->joinSharedMap("live-recent");
+        Engine remote(nullptr, Engine::InitialContent::Blank);
+        QVERIFY(remote.setText(1, "Live shared map"));
+        const auto baseline = LiveOperations::normalize(remote.documentBytes());
+        const QByteArray state = QJsonDocument(baseline).toJson(QJsonDocument::Compact);
+        QSignalSpy opened(h.coordinator.data(), &ShareCoordinator::sharedMapOpened);
+
+        h.transport->liveMessage(QJsonObject{{"type", "hello"}, {"protocol", 2}, {"epoch", "live-e"},
+            {"revision", 1}, {"seq", 1}, {"state", QString::fromLatin1(state.toBase64())}});
+        QCOMPARE(h.engine.nodes().value(1).text, QStringLiteral("Live shared map"));
+        QCOMPARE(h.coordinator->recentSharedMaps().size(), 1);
+        QCOMPARE(h.coordinator->recentSharedMaps().first().toMap().value("mapId").toString(), QStringLiteral("live-recent"));
+        QCOMPARE(opened.count(), 1);
+        QCOMPARE(opened.first().at(0).toString(), QStringLiteral("live-recent"));
+        h.restore();
+    }
     void failedOutboxWritePreservesVisibleEdits_data() {
         QTest::addColumn<bool>("firstHello");
         QTest::newRow("first hello") << true;

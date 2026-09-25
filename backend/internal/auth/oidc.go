@@ -13,9 +13,10 @@ import (
 )
 
 type Identity struct {
-	Account protocol.AccountID
-	Issuer  string
-	Subject string
+	Account     protocol.AccountID
+	Issuer      string
+	Subject     string
+	DisplayName string
 }
 
 type Verifier struct {
@@ -41,11 +42,17 @@ func (v *Verifier) VerifyRequest(ctx context.Context, request *http.Request) (Id
 		return Identity{}, fmt.Errorf("verify token: %w", err)
 	}
 	var claims struct {
-		Subject string `json:"sub"`
+		Subject           string `json:"sub"`
+		PreferredUsername string `json:"preferred_username"`
+		Name              string `json:"name"`
 	}
 	if err := token.Claims(&claims); err != nil || claims.Subject == "" {
 		return Identity{}, fmt.Errorf("token subject missing")
 	}
 	hash := sha256.Sum256([]byte(v.issuer + "\x00" + claims.Subject))
-	return Identity{Account: protocol.AccountID("acct_" + hex.EncodeToString(hash[:])), Issuer: v.issuer, Subject: claims.Subject}, nil
+	displayName := strings.TrimSpace(claims.PreferredUsername)
+	if displayName == "" {
+		displayName = strings.TrimSpace(claims.Name)
+	}
+	return Identity{Account: protocol.AccountID("acct_" + hex.EncodeToString(hash[:])), Issuer: v.issuer, Subject: claims.Subject, DisplayName: displayName}, nil
 }

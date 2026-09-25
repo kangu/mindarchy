@@ -2,6 +2,7 @@
     <file>qml/WelcomeScreen.qml</file>
     <file>qml/DocumentWorkspace.qml</file>
     <file>qml/ShareDialog.qml</file>
+    <file>qml/CodingAgentDialog.qml</file>
     <file>qml/SharedMaps.qml</file>
     <file>qml/PresenceStrip.qml</file>
     <file>qml/DocumentTabStrip.qml</file>

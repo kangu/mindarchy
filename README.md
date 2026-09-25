@@ -60,7 +60,7 @@ Select **Help → Keyboard Shortcuts** for the full reference. On Omarchy, the a
 | Copy / paste branches | Ctrl+C / Ctrl+V | Cmd+C / Cmd+V |
 | Save document | Ctrl+S | Cmd+S |
 | New tab | Ctrl+T | Cmd+T |
-| New window | Ctrl+N | Cmd+N |
+| Welcome in a new window | Ctrl+N | Cmd+N |
 | Close active tab | Ctrl+W | Cmd+W |
 | Next / previous tab | Ctrl+Tab / Ctrl+Shift+Tab | Control+Tab / Control+Shift+Tab |
 | Undo | Ctrl+Z | Cmd+Z |

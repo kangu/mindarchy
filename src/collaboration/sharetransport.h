@@ -4,7 +4,7 @@
 #include <QJsonObject>
 #include <QString>
 #include <QByteArray>
-#include <QStringList>
+#include <QVariantList>
 #include <QTimer>
 #include <QWebSocket>
 
@@ -40,7 +40,7 @@ signals:
     void liveMessage(QJsonObject message);
     void joined(QString mapId, QString role);
     void committed(quint64 seq, QString deviceId, quint64 counter, QString hash, QByteArray state, QString sender);
-    void presence(QStringList accounts);
+    void presence(QVariantList accounts);
     void rejected(QString code);
     void accountEventReceived(QJsonObject event);
 
@@ -74,7 +74,7 @@ private:
     QTimer m_accountEventsReconnectTimer;
     QTimer m_accountEventsHeartbeatTimer;
     int m_backoffMs = 1000;
-    QStringList m_accounts;
+    QVariantList m_accounts;
     QString m_eventsDeviceId;
     bool m_wantsAccountEvents = false;
     int m_accountEventsBackoffMs = 1000;

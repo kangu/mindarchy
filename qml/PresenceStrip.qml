@@ -7,21 +7,35 @@ Row {
     property var participants: []
     spacing: 4
 
+    function idFor(entry) {
+        return typeof entry === "string" ? entry : ((entry && (entry.id || entry.accountId)) || "")
+    }
+
+    function nameFor(entry) {
+        const id = idFor(entry)
+        return typeof entry === "string" ? entry : ((entry && entry.name) || id || "Participant")
+    }
+
     function labelFor(entry) {
-        const name = typeof entry === "string" ? entry : (entry && entry.name) || "Participant"
-        return typeof entry === "string" ? name.slice(0, 2).toUpperCase() : (name || "?").slice(0, 1).toUpperCase()
+        const name = nameFor(entry).trim()
+        const words = name.split(/\s+/).filter(Boolean)
+        if (words.length > 1) return (words[0][0] + words[words.length - 1][0]).toUpperCase()
+        return (words[0] || "?").slice(0, 2).toUpperCase()
     }
 
     function colorFor(entry) {
         const palette = ["#f4b8a4", "#a8dcc2", "#a9c8ec", "#e6c9f2", "#f6e2a4", "#b8e6de", "#f2c2d2", "#cdd6a4"]
-        if (typeof entry !== "string") return (entry && entry.color) || "#63869a"
+        if (typeof entry !== "string" && entry && entry.color) return entry.color
+        const stableId = idFor(entry) || nameFor(entry)
         let hash = 0
-        for (let i = 0; i < entry.length; ++i) hash = (hash * 31 + entry.charCodeAt(i)) % 2147483647
+        for (let i = 0; i < stableId.length; ++i) hash = (hash * 31 + stableId.charCodeAt(i)) % 2147483647
         return palette[hash % palette.length]
     }
 
-    function nameFor(entry) {
-        return typeof entry === "string" ? entry : ((entry && entry.name) || "Participant")
+    function tooltipFor(entry) {
+        const name = nameFor(entry)
+        const id = idFor(entry)
+        return id && id !== name ? name + "\n" + id : name
     }
 
     Repeater {
@@ -32,7 +46,7 @@ Row {
             border.color: "#d7e6ed"
             Text { anchors.centerIn: parent; text: strip.labelFor(modelData); color: "white" }
             ToolTip.visible: ma.containsMouse
-            ToolTip.text: strip.nameFor(modelData)
+            ToolTip.text: strip.tooltipFor(modelData)
             MouseArea { id: ma; anchors.fill: parent; hoverEnabled: true }
         }
     }

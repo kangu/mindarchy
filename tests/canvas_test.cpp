@@ -19,6 +19,42 @@
 class CanvasTest : public QObject {
     Q_OBJECT
   private slots:
+    void codingSessionUpdatesDoNotMoveCamera() {
+        Engine engine(nullptr, Engine::InitialContent::Blank);
+        MindCanvas canvas; canvas.setSize({900, 600}); canvas.setEngine(&engine);
+        canvas.panBy(137, -82); canvas.zoomAt({450, 300}, 1.4);
+        const QPointF pan(canvas.panX(), canvas.panY()); const double zoom = canvas.zoom();
+        mindarchy::HandoffEvent started;
+        started.sessionId = "canvas-session"; started.eventId = "start"; started.sequence = 1;
+        started.type = mindarchy::HandoffEventType::Started; started.taskTitle = "Canvas update";
+        QString error; QVERIFY2(engine.applyHandoffEvent(started, &error), qPrintable(error));
+        mindarchy::HandoffEvent progress;
+        progress.sessionId = started.sessionId; progress.eventId = "progress"; progress.sequence = 2;
+        progress.type = mindarchy::HandoffEventType::Progress;
+        progress.nodes.append({"progress.one", "section.progress", "New thought", {}});
+        QVERIFY2(engine.applyHandoffEvent(progress, &error), qPrintable(error));
+        QCOMPARE(QPointF(canvas.panX(), canvas.panY()), pan);
+        QCOMPARE(canvas.zoom(), zoom);
+    }
+    void codingSessionBranchRevealsWithoutCameraJump() {
+        Engine engine(nullptr, Engine::InitialContent::Blank);
+        MindCanvas canvas; canvas.setSize({900, 600}); canvas.setEngine(&engine);
+        canvas.panBy(137, -82); canvas.zoomAt({450, 300}, 1.4);
+        const QPointF pan(canvas.panX(), canvas.panY()); const double zoom = canvas.zoom();
+        mindarchy::HandoffEvent started;
+        started.sessionId = "animated-session"; started.eventId = "start"; started.sequence = 1;
+        started.type = mindarchy::HandoffEventType::Started; started.taskTitle = "Animated update";
+        QString error; QVERIFY2(engine.applyHandoffEvent(started, &error), qPrintable(error));
+        const int root = engine.handoffSessionRoot(started.sessionId);
+        QVERIFY(root > 0); QVERIFY(canvas.m_animating);
+        QCOMPARE(QPointF(canvas.panX(), canvas.panY()), pan);
+        QCOMPARE(canvas.zoom(), zoom);
+        QVERIFY(canvas.displayRect(root).width() <= 1.1);
+        QTest::qWait(340);
+        QVERIFY(!canvas.m_animating);
+        QCOMPARE(canvas.displayRect(root), engine.nodes().value(root).rect);
+        QCOMPARE(QPointF(canvas.panX(), canvas.panY()), pan);
+    }
     void remoteRenumberingKeepsNewNodeEditor() {
         for (bool peerChange : {false, true}) {
             Engine e(nullptr, Engine::InitialContent::Blank);

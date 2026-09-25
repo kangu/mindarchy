@@ -114,5 +114,5 @@ func AccountIDForName(name string) protocol.AccountID {
 }
 
 func (s *CouchSession) identity(name string) Identity {
-	return Identity{Account: AccountIDForName(name), Issuer: "couchdb", Subject: name}
+	return Identity{Account: AccountIDForName(name), Issuer: "couchdb", Subject: name, DisplayName: name}
 }

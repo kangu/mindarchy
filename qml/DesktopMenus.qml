@@ -6,12 +6,14 @@ Item {
     required property var host
     required property var controller
     required property var shortcutsWindow
+    property var agentSettings
     property alias fileMenu: fileMenu
     property alias windowMenu: windowMenu
     property alias helpMenu: helpMenu
     readonly property bool popupOpen: recentMenu.opened || fileMenu.opened || windowMenu.opened || helpMenu.opened
     signal commandChosen()
     signal menusClosed()
+    signal handoffSettingsRequested()
     function closeMenus() { recentMenu.close(); fileMenu.close(); windowMenu.close(); helpMenu.close() }
     function tabLabel(action, fallback) {
         const entries = controller.tabShortcutHelp
@@ -22,7 +24,7 @@ Item {
     Menu {
         id: fileMenu; objectName: "desktopFileMenu"; title: qsTr("&File")
         onClosed: menus.menusClosed()
-        MenuItem { objectName: "desktopNewAction"; text: menus.tabLabel("window", qsTr("New Window")); onTriggered: { menus.commandChosen(); controller.newDocumentRequested() } }
+        MenuItem { objectName: "desktopNewAction"; text: menus.tabLabel("window", qsTr("Welcome Window")); onTriggered: { menus.commandChosen(); controller.newDocumentRequested() } }
         MenuItem { text: menus.tabLabel("new", qsTr("New Tab")); onTriggered: { menus.commandChosen(); controller.tabActionRequested("new",0) } }
         MenuItem { text: qsTr("&Open…"); onTriggered: { menus.commandChosen(); host.openDocumentMenu() } }
         Menu {
@@ -89,6 +91,12 @@ Item {
         MenuItem {
             objectName: "desktopKeyboardShortcutsAction"; text: qsTr("Keyboard &Shortcuts")
             onTriggered: { menus.commandChosen(); shortcutsWindow.show(); shortcutsWindow.raise(); shortcutsWindow.requestActivate() }
+        }
+        MenuSeparator { visible: !!menus.agentSettings }
+        MenuItem {
+            objectName: "codingAgentHandoffAction"; visible: !!menus.agentSettings
+            text: qsTr("Coding Agent Handoff…")
+            onTriggered: { menus.commandChosen(); menus.handoffSettingsRequested() }
         }
     }
 }

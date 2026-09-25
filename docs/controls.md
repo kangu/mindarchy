@@ -113,8 +113,8 @@ Search matches plain node titles, notes, and date-entry text, ignoring case and 
 
 ## Welcome screen
 
-The most recent available map receives keyboard focus; an empty history focuses New Map. Arrow keys move spatially through the grid and skip unavailable files. Tab and Shift+Tab cycle through New Map, Open Map and the available cards. Enter or Space activates the focused item. Home/End focus the first/last available card, and Escape focuses New Map. Command-N/Command-O on macOS (Ctrl-N/Ctrl-O elsewhere) create or open a map. Keyboard-focused cards scroll into view, and cancelling the file picker restores focus to the invoking control.
+The most recent available map receives keyboard focus; an empty history focuses New Map. Arrow keys move spatially through the grid and skip unavailable files. Tab and Shift+Tab cycle through New Map, Open Map and the available cards. Enter or Space activates the focused item. Home/End focus the first/last available card, and Escape focuses New Map. Command-N/Command-O on macOS (Ctrl-N/Ctrl-O elsewhere) open Welcome in a new window or open a map. The New Map button on Welcome starts a blank map in that window. Keyboard-focused cards scroll into view, and cancelling the file picker restores focus to the invoking control.
 
 ## Header file menu
 
-The header’s File control groups New Map, Open Map, Save Map and Export as PNG in one dropdown. It uses a compact document-stack icon and follows the shell palette. Existing file shortcuts are unchanged. The menu supports arrow navigation, activation and Escape dismissal; new-map creation and PNG export commit pending title edits first.
+The header’s File control groups New Map, Open Map, Save Map and Export as PNG in one dropdown. It uses a compact document-stack icon and follows the shell palette. The New Map command opens Welcome in a new window; the New Map button on Welcome begins a blank document. The menu supports arrow navigation, activation and Escape dismissal; invoking the welcome window commits pending title edits first.

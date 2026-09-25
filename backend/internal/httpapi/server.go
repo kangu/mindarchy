@@ -34,10 +34,20 @@ type ProductionServer struct {
 	liveMu            sync.Mutex
 	live              map[protocol.MapID]map[*livePeer]struct{}
 	accountEvents     map[protocol.AccountID]map[*livePeer]struct{}
-	presence          map[protocol.MapID]map[protocol.AccountID]time.Time
+	presence          map[protocol.MapID]map[protocol.AccountID]presenceEntry
 	janitorStop       chan struct{}
 	janitorDone       chan struct{}
 	closeOnce         sync.Once
+}
+
+type presenceEntry struct {
+	lastSeen    time.Time
+	displayName string
+}
+
+type presenceParticipant struct {
+	AccountID string `json:"accountId"`
+	Name      string `json:"name,omitempty"`
 }
 
 type ServerOption func(*ProductionServer)
@@ -59,7 +69,7 @@ func (p *livePeer) write(ctx context.Context, value any) error {
 }
 
 func NewProductionServer(ready func(context.Context) error, verify *auth.Verifier, service *sharing.Service, session *auth.CouchSession, manager *rooms.Manager, options ...ServerOption) *ProductionServer {
-	server := &ProductionServer{ready: ready, verify: verify, sharing: service, session: session, rooms: manager, live: map[protocol.MapID]map[*livePeer]struct{}{}, accountEvents: map[protocol.AccountID]map[*livePeer]struct{}{}, presence: map[protocol.MapID]map[protocol.AccountID]time.Time{}, janitorStop: make(chan struct{}), janitorDone: make(chan struct{})}
+	server := &ProductionServer{ready: ready, verify: verify, sharing: service, session: session, rooms: manager, live: map[protocol.MapID]map[*livePeer]struct{}{}, accountEvents: map[protocol.AccountID]map[*livePeer]struct{}{}, presence: map[protocol.MapID]map[protocol.AccountID]presenceEntry{}, janitorStop: make(chan struct{}), janitorDone: make(chan struct{})}
 	for _, option := range options {
 		option(server)
 	}
@@ -116,14 +126,14 @@ func (s *ProductionServer) presenceJanitor() {
 		type sweep struct {
 			mapID  protocol.MapID
 			peers  []*livePeer
-			roster []string
+			roster []presenceParticipant
 		}
 		var sweeps []sweep
 		s.liveMu.Lock()
 		for mapID, entries := range s.presence {
 			changed := false
-			for account, lastSeen := range entries {
-				if time.Since(lastSeen) > s.presenceTTL() {
+			for account, entry := range entries {
+				if time.Since(entry.lastSeen) > s.presenceTTL() {
 					delete(entries, account)
 					changed = true
 				}
@@ -139,7 +149,7 @@ func (s *ProductionServer) presenceJanitor() {
 		for _, item := range sweeps {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			for _, peer := range item.peers {
-				_ = peer.write(ctx, map[string]any{"type": "presence", "accounts": item.roster})
+				_ = peer.write(ctx, presenceMessage(item.roster))
 			}
 			cancel()
 		}
@@ -154,30 +164,43 @@ func (s *ProductionServer) peersLocked(mapID protocol.MapID) []*livePeer {
 	return peers
 }
 
-func (s *ProductionServer) rosterLocked(mapID protocol.MapID) []string {
-	accounts := make([]string, 0, len(s.presence[mapID]))
-	for account := range s.presence[mapID] {
-		accounts = append(accounts, string(account))
+func (s *ProductionServer) rosterLocked(mapID protocol.MapID) []presenceParticipant {
+	participants := make([]presenceParticipant, 0, len(s.presence[mapID]))
+	for account, entry := range s.presence[mapID] {
+		participants = append(participants, presenceParticipant{AccountID: string(account), Name: entry.displayName})
 	}
-	sort.Strings(accounts)
-	return accounts
+	sort.Slice(participants, func(i, j int) bool { return participants[i].AccountID < participants[j].AccountID })
+	return participants
 }
 
-func (s *ProductionServer) touchPresence(mapID protocol.MapID, account protocol.AccountID) {
+func presenceMessage(participants []presenceParticipant) map[string]any {
+	accounts := make([]string, 0, len(participants))
+	for _, participant := range participants {
+		accounts = append(accounts, participant.AccountID)
+	}
+	return map[string]any{"type": "presence", "accounts": accounts, "participants": participants}
+}
+
+func (s *ProductionServer) touchPresence(mapID protocol.MapID, identity auth.Identity) {
 	s.liveMu.Lock()
 	if s.presence[mapID] == nil {
-		s.presence[mapID] = map[protocol.AccountID]time.Time{}
+		s.presence[mapID] = map[protocol.AccountID]presenceEntry{}
 	}
-	_, existed := s.presence[mapID][account]
-	s.presence[mapID][account] = time.Now()
-	if existed {
+	entry, existed := s.presence[mapID][identity.Account]
+	nameChanged := identity.DisplayName != "" && identity.DisplayName != entry.displayName
+	entry.lastSeen = time.Now()
+	if nameChanged {
+		entry.displayName = identity.DisplayName
+	}
+	s.presence[mapID][identity.Account] = entry
+	if existed && !nameChanged {
 		s.liveMu.Unlock()
 		return
 	}
 	roster := s.rosterLocked(mapID)
 	peers := s.peersLocked(mapID)
 	s.liveMu.Unlock()
-	s.broadcastPeers(context.Background(), peers, map[string]any{"type": "presence", "accounts": roster})
+	s.broadcastPeers(context.Background(), peers, presenceMessage(roster))
 }
 
 func (s *ProductionServer) Handler() http.Handler {
@@ -352,9 +375,9 @@ func (s *ProductionServer) liveHandler(w http.ResponseWriter, request *http.Requ
 	}
 	s.live[mapID][peer] = struct{}{}
 	if s.presence[mapID] == nil {
-		s.presence[mapID] = map[protocol.AccountID]time.Time{}
+		s.presence[mapID] = map[protocol.AccountID]presenceEntry{}
 	}
-	s.presence[mapID][identity.Account] = time.Now()
+	s.presence[mapID][identity.Account] = presenceEntry{lastSeen: time.Now(), displayName: identity.DisplayName}
 	roster := s.rosterLocked(mapID)
 	peers := s.peersLocked(mapID)
 	s.liveMu.Unlock()
@@ -369,7 +392,7 @@ func (s *ProductionServer) liveHandler(w http.ResponseWriter, request *http.Requ
 	_ = peer.write(request.Context(), map[string]any{"type": "hello", "mapId": mapID, "role": role})
 	ctx, cancel := context.WithTimeout(request.Context(), 5*time.Second)
 	for _, target := range peers {
-		_ = target.write(ctx, map[string]any{"type": "presence", "accounts": roster})
+		_ = target.write(ctx, presenceMessage(roster))
 	}
 	cancel()
 	for {
@@ -385,7 +408,7 @@ func (s *ProductionServer) liveHandler(w http.ResponseWriter, request *http.Requ
 			_ = peer.write(request.Context(), map[string]string{"type": "rejected", "code": protocol.ErrorAccessRevoked})
 			return
 		}
-		s.touchPresence(mapID, identity.Account)
+		s.touchPresence(mapID, identity)
 		switch message.Type {
 		case "presence":
 		case "submit":
