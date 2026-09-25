@@ -3,6 +3,7 @@
 #include "shelltheme.h"
 #include "tabshortcuts.h"
 #include "viewportstate.h"
+#include "sharecoordinator.h"
 #include <QQuickStyle>
 #include <QQmlContext>
 #include <QQuickWindow>
@@ -16,6 +17,45 @@ static QString testThemeDirectory;
 class ApplicationTest : public QObject {
     Q_OBJECT
 private slots:
+    void sharedHistoryOpensIntoWelcomeWorkspaceWithoutChangingLocalDocument() {
+        QTemporaryDir directory;
+        Engine saved; const auto path=directory.filePath("Kept open.omm"); QVERIFY(saved.save(path));
+        MacApplication app(directory.path()); app.start({path},false);
+        auto *original = app.activeDocument(); QVERIFY(original);
+        QVERIFY(original->setText(1, "Unsaved local work"));
+        auto *home = app.openWelcomeWindow(); QVERIFY(home); QVERIFY(home->property("welcomeVisible").toBool());
+        auto *coordinator = qobject_cast<ShareCoordinator *>(home->property("sharingCoordinator").value<QObject *>());
+        QVERIFY(coordinator);
+        Engine remote(nullptr, Engine::InitialContent::Blank);
+        QVERIFY(remote.setText(1, "Remote shared map"));
+
+        app.openSharedMap("http://share-test.local", "remote-map");
+        coordinator->handleMapStateReadyForTest("remote-map", remote.documentBytes(), 1);
+        QTRY_VERIFY(!home->property("welcomeVisible").toBool());
+        QCOMPARE(app.windows().size(), 2);
+        QCOMPARE(original->nodes().value(1).text, QStringLiteral("Unsaved local work"));
+        QCOMPARE(app.activeDocument()->nodes().value(1).text, QStringLiteral("Remote shared map"));
+        QVERIFY(app.activeDocument() != original);
+    }
+
+    void failedSharedHistoryOpenKeepsWelcomeAndExistingDocument() {
+        QTemporaryDir directory;
+        Engine saved; const auto path=directory.filePath("Kept open.omm"); QVERIFY(saved.save(path));
+        MacApplication app(directory.path()); app.start({path},false);
+        auto *original = app.activeDocument(); QVERIFY(original);
+        QVERIFY(original->setText(1, "Unsaved local work"));
+        auto *home = app.openWelcomeWindow(); QVERIFY(home); QVERIFY(home->property("welcomeVisible").toBool());
+        auto *coordinator = qobject_cast<ShareCoordinator *>(home->property("sharingCoordinator").value<QObject *>());
+        QVERIFY(coordinator);
+
+        app.openSharedMap("http://share-test.local", "invalid-map");
+        coordinator->handleMapStateReadyForTest("invalid-map", QByteArray("not a map"), 1);
+        QVERIFY(home->property("welcomeVisible").toBool());
+        QVERIFY(!home->property("welcomeErrorText").toString().isEmpty());
+        QCOMPARE(original->nodes().value(1).text, QStringLiteral("Unsaved local work"));
+        QCOMPARE(app.windows().size(), 2);
+    }
+
     void welcomeLaunchReusesHost() {
         QTemporaryDir directory;
         MacApplication app(directory.path()); app.start({},false);
@@ -45,6 +85,41 @@ private slots:
         const auto actualView=canvas->persistentView();
         for(int i=0;i<3;++i) QVERIFY(qAbs(actualView[i].toDouble()-expectedView[i].toDouble())<1e-8);
         views.remove(ViewportState::keyFor(path)); views.sync();
+    }
+    void externalFileOpenKeepsWelcomeAndCreatesDocumentWindow() {
+        QTemporaryDir directory;
+        Engine saved; const auto path=directory.filePath("Finder open.omm"); QVERIFY(saved.save(path));
+        MacApplication app(directory.path()); app.start({},false);
+        auto *home=app.activeWindow(); QVERIFY(home && home->property("welcomeVisible").toBool());
+        auto *opened=app.openExternal(path); QVERIFY(opened); QVERIFY(opened!=home);
+        QVERIFY(home->property("welcomeVisible").toBool());
+        QVERIFY(!opened->property("welcomeVisible").toBool());
+        QCOMPARE(app.windows().size(),2);
+        QCOMPARE(QFileInfo(app.activeDocument()->documentPath()).canonicalFilePath(),QFileInfo(path).canonicalFilePath());
+    }
+    void applicationLaunchWithAssociatedFileSkipsWelcome() {
+        QTemporaryDir directory;
+        Engine saved; const auto path=directory.filePath("Opened from shell.omm"); QVERIFY(saved.save(path));
+        MacApplication app(directory.path()); app.start({path},false);
+        QCOMPARE(app.windows().size(),1);
+        QVERIFY(app.activeDocument());
+        QCOMPARE(QFileInfo(app.activeDocument()->documentPath()).canonicalFilePath(),QFileInfo(path).canonicalFilePath());
+        QVERIFY(!app.activeWindow()->property("welcomeVisible").toBool());
+    }
+    void externalFileOpenUsesExistingTabGroup() {
+        QTemporaryDir directory;
+        Engine first; const auto firstPath=directory.filePath("First.omm"); QVERIFY(first.save(firstPath));
+        Engine second; const auto secondPath=directory.filePath("Second.omm"); QVERIFY(second.save(secondPath));
+        Engine third; const auto thirdPath=directory.filePath("Third.omm"); QVERIFY(third.save(thirdPath));
+        MacApplication app(directory.path()); app.start({firstPath,secondPath},true);
+        auto *host=app.activeWindow(); QVERIFY(host);
+        QCOMPARE(app.windows().size(),2);
+        app.tabAction("merge");
+        QTRY_COMPARE(host->property("documentTabs").toList().size(),2);
+        auto *opened=app.openExternal(thirdPath); QCOMPARE(opened,host);
+        QTRY_COMPARE(host->property("documentTabs").toList().size(),3);
+        QCOMPARE(app.windows().size(),3);
+        QCOMPARE(QFileInfo(app.activeDocument()->documentPath()).canonicalFilePath(),QFileInfo(thirdPath).canonicalFilePath());
     }
     void welcomeWindowPreservesActiveDocument() {
         QTemporaryDir directory;

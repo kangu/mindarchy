@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mindarchy.xyz/schemas/handoff-v1.schema.json",
+  "title": "Mindarchy coding-session handoff event v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["protocol", "sessionId", "eventId", "sequence", "type", "timestamp"],
+  "properties": {
+    "protocol": {"const": "mindarchy.handoff.v1"},
+    "sessionId": {"type": "string", "minLength": 1, "maxLength": 128},
+    "eventId": {"type": "string", "minLength": 1, "maxLength": 128},
+    "sequence": {"type": "integer", "minimum": 1},
+    "type": {"enum": ["session.started", "session.progress", "session.completed", "session.cancelled"]},
+    "timestamp": {"type": "string", "format": "date-time", "maxLength": 128},
+    "project": {"type": "object", "additionalProperties": false, "properties": {
+      "name": {"$ref": "#/$defs/text"}, "repository": {"$ref": "#/$defs/text"}, "branch": {"$ref": "#/$defs/text"}
+    }},
+    "task": {"type": "object", "additionalProperties": false, "properties": {
+      "title": {"$ref": "#/$defs/text"}, "requestSummary": {"$ref": "#/$defs/text"}
+    }},
+    "nodes": {"type": "array", "maxItems": 128, "items": {"$ref": "#/$defs/node"}},
+    "review": {"type": "object", "additionalProperties": false, "properties": {
+      "summary": {"$ref": "#/$defs/text"},
+      "changes": {"$ref": "#/$defs/reviewItems"},
+      "validation": {"$ref": "#/$defs/reviewItems"},
+      "risks": {"$ref": "#/$defs/reviewItems"},
+      "followUps": {"$ref": "#/$defs/reviewItems"}
+    }}
+  },
+  "allOf": [
+    {"if": {"properties": {"type": {"const": "session.started"}}, "required": ["type"]}, "then": {"required": ["task"], "properties": {"task": {"required": ["title"]}}}},
+    {"if": {"properties": {"type": {"const": "session.progress"}}, "required": ["type"]}, "then": {"properties": {"nodes": {"items": {"$ref": "#/$defs/node"}}}}},
+    {"if": {"properties": {"type": {"enum": ["session.started", "session.completed", "session.cancelled"]}}, "required": ["type"]}, "then": {"not": {"required": ["nodes"]}}},
+    {"if": {"properties": {"type": {"const": "session.completed"}}, "required": ["type"]}, "then": {"properties": {"review": {"type": "object"}}}},
+    {"if": {"properties": {"type": {"enum": ["session.started", "session.progress", "session.cancelled"]}}, "required": ["type"]}, "then": {"not": {"required": ["review"]}}}
+  ],
+  "$defs": {
+    "text": {"type": "string", "maxLength": 16384},
+    "reviewItems": {"type": "array", "maxItems": 128, "items": {"oneOf": [{"$ref": "#/$defs/text"}, {"type": "object"}]}},
+    "node": {"type": "object", "additionalProperties": false, "required": ["key", "parentKey", "text"], "properties": {
+      "key": {"type": "string", "minLength": 1, "maxLength": 128},
+      "parentKey": {"type": "string", "minLength": 1, "maxLength": 128},
+      "text": {"$ref": "#/$defs/text"},
+      "status": {"$ref": "#/$defs/text"}
+    }}
+  }
+}

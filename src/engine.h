@@ -6,12 +6,14 @@
 #include <QUuid>
 #include <QObject>
 #include <QRectF>
+#include <QJsonObject>
 #include <QSet>
 #include <QVariantList>
 #include <QVector>
 #include "theme.h"
 #include "calendar.h"
 #include "nodeimage.h"
+#include "handoff/handoffprotocol.h"
 
 struct MapNode {
     QString syncId = QUuid::createUuid().toString(QUuid::WithoutBraces);
@@ -33,6 +35,8 @@ struct MapNode {
 };
 class Engine : public QObject {
     Q_OBJECT
+  public:
+    enum class CodingSessionVisualState { None, Running, Completed };
     Q_PROPERTY(QString textFamily READ textFamily NOTIFY changed)
     Q_PROPERTY(bool selectedHasImage READ selectedHasImage NOTIFY changed)
     Q_PROPERTY(QString selectedImagePlacement READ selectedImagePlacement NOTIFY changed)
@@ -197,9 +201,18 @@ class Engine : public QObject {
     QByteArray documentBytes(QString destination = {}) const;
     bool loadDocumentBytes(const QByteArray &bytes, const QString &path);
     bool applyRemoteDocumentBytes(const QByteArray &bytes, const std::function<QByteArray(const QByteArray &)> &rebaseHistory);
+    bool applyHandoffEvent(const mindarchy::HandoffEvent &event, QString *error = nullptr);
+    int handoffSessionRoot(const QString &sessionId) const;
+    int handoffNodeId(const QString &sessionId, const QString &nodeKey) const;
+    CodingSessionVisualState codingSessionVisualState(int rootId) const {
+        return m_codingSessionVisualStates.value(rootId, CodingSessionVisualState::None);
+    }
+    QList<int> codingSessionVisualRoots() const { return m_codingSessionVisualStates.keys(); }
+    QString documentIdentity() const { return m_nodes.value(1).syncId; }
     void setRecentDirectory(QString directory) { m_recentDirectory=std::move(directory); }
     Q_INVOKABLE QVariantList recentDocuments() const;
     Q_INVOKABLE QVariantList recentMaps() const;
+    Q_INVOKABLE bool loadWelcomeTemplate(const QString &templateId);
     Q_INVOKABLE void clearRecentDocuments();
     Q_INVOKABLE bool requestOpenDocument(QString path);
     Q_INVOKABLE bool save(QString path);
@@ -229,6 +242,8 @@ class Engine : public QObject {
     std::function<QVariantList()> m_listWindows;
     std::function<void(qint64)> m_activateWindow;
     bool addMeetingTemplate();
+    bool buildClientPlanner();
+    bool buildMeetingAgenda();
     struct State {
         QHash<int, MapNode> nodes;
         QVector<QPair<int, int>> connections;
@@ -236,6 +251,9 @@ class Engine : public QObject {
         bool manual;
         int selected, nextId;
         QSet<int> selection;
+        QJsonObject handoffSessions;
+        int handoffCollectionId = 0;
+        QHash<int, CodingSessionVisualState> codingSessionVisualStates;
     };
     QByteArray m_savedBytes;
     quint64 m_documentRevision = 0;
@@ -272,6 +290,9 @@ class Engine : public QObject {
     bool m_manual = false;
     int m_selected = 1, m_nextId = 1;
     QSet<int> m_selection{1};
+    QJsonObject m_handoffSessions;
+    int m_handoffCollectionId = 0;
+    QHash<int, CodingSessionVisualState> m_codingSessionVisualStates;
     QVector<State> m_undo, m_redo;
     double m_layoutMs = 0;
 };

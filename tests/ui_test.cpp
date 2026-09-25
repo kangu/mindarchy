@@ -36,6 +36,7 @@ class UiTest : public QObject {
     QQuickItem *editor = nullptr;
     ShareCoordinator *shareCoordinator = nullptr;
     QQuickItem *findVisual(QQuickItem *item, const QString &name) {
+        if (!item) return nullptr;
         if (item->objectName() == name) return item;
         for (auto *child : item->childItems())
             if (auto *found = findVisual(child, name)) return found;
@@ -71,6 +72,50 @@ class UiTest : public QObject {
         stage("Editing: " + text);
     }
   private slots:
+    void welcomeDashboardShowsThreeSectionsAndRealTemplates() {
+        QTemporaryDir directory;
+        document->setRecentDirectory(directory.path());
+        Engine map; map.setRecentDirectory(directory.path());
+        QVERIFY(map.save(directory.filePath("Local one.omm")));
+        window->resize(1380,900);
+        window->setProperty("welcomeVisible",true);
+        auto *home=window->findChild<QQuickItem *>("welcomeScreen"); QTRY_VERIFY(home);
+        QTRY_COMPARE(home->property("maps").toList().size(),1);
+        auto *grid=window->findChild<QQuickItem *>("welcomeSectionsGrid"); QVERIFY(grid);
+        QCOMPARE(grid->property("columns").toInt(),3);
+        auto *newSection=window->findChild<QQuickItem *>("welcomeSectionNewMap"); QVERIFY(newSection);
+        auto *localSection=window->findChild<QQuickItem *>("welcomeSectionLocalFiles"); QVERIFY(localSection);
+        auto *sharedSection=window->findChild<QQuickItem *>("welcomeSectionSharedMaps"); QVERIFY(sharedSection);
+        QTRY_VERIFY(newSection->width()>350);
+        QTRY_VERIFY(localSection->width()>350);
+        QTRY_VERIFY(sharedSection->width()>350);
+        QTRY_VERIFY(qAbs(newSection->y()-localSection->y())<1.0);
+        QTRY_VERIFY(qAbs(localSection->y()-sharedSection->y())<1.0);
+        for (const auto &name : {"welcomeSectionNewMap", "welcomeSectionLocalFiles", "welcomeSectionSharedMaps",
+                                 "welcomeTemplateBlank", "welcomeTemplateClient", "welcomeTemplateMeeting",
+                                 "welcomeOpenFile", "welcomeSharedSignedOut"})
+            QVERIFY2(window->findChild<QQuickItem *>(name), name);
+        auto *signedOut=window->findChild<QQuickItem *>("welcomeSharedSignedOut"); QVERIFY(signedOut->isVisible());
+        auto *signIn=window->findChild<QQuickItem *>("welcomeSharedSignIn"); QVERIFY(signIn && signIn->isVisible());
+        signIn->forceActiveFocus(); QTest::keyClick(window,Qt::Key_Return);
+        auto *shareDialog=window->findChild<QObject *>("shareDialog"); QVERIFY(shareDialog);
+        QTRY_VERIFY(shareDialog->property("visible").toBool());
+        QVERIFY(QMetaObject::invokeMethod(shareDialog,"close"));
+        QTRY_VERIFY(!shareDialog->property("visible").toBool());
+        QVERIFY(findVisual(home,"welcomeLocalMap0"));
+        window->resize(800,900); QTRY_COMPARE(grid->property("columns").toInt(),2);
+        window->resize(600,900); QTRY_COMPARE(grid->property("columns").toInt(),1);
+        Engine blank(nullptr,Engine::InitialContent::Blank);
+        QVERIFY(document->loadDocumentBytes(blank.documentBytes(),QString()));
+        window->resize(1380,900);
+        auto *client=findVisual(home,"welcomeTemplateClient"); QVERIFY(client);
+        client->forceActiveFocus(); QTest::keyClick(window,Qt::Key_Space);
+        QTRY_VERIFY(!window->property("welcomeVisible").toBool());
+        QCOMPARE(document->nodes().value(1).text,QStringLiteral("Client planner"));
+        QVERIFY(document->nodeCount() >= 10);
+        document->setRecentDirectory(""); document->loadFixture(1);
+    }
+
     void criticalMapWorkflow() {
         const int parent = document->selectedId();
         const int initialCount = document->nodeCount();
@@ -104,6 +149,12 @@ class UiTest : public QObject {
         QTextDocument reopenedText;
         reopenedText.setHtml(reopened.nodes().value(child).text);
         QCOMPARE(reopenedText.toPlainText(), QString("Critical workflow node"));
+        auto *workspace = window->findChild<QObject *>("documentWorkspace"); QVERIFY(workspace);
+        QVERIFY(QMetaObject::invokeMethod(workspace, "showCodingSessionUpdate",
+            Q_ARG(QVariant, parent), Q_ARG(QVariant, child), Q_ARG(QVariant, QStringLiteral("Critical workflow"))));
+        auto *toast = window->findChild<QObject *>("codingSessionUpdateToast"); QVERIFY(toast);
+        QTRY_VERIFY(toast->property("visible").toBool());
+        QVERIFY(QMetaObject::invokeMethod(toast, "close"));
     }
 
     void shareLivesInDocumentToolbar() {
@@ -848,6 +899,34 @@ class UiTest : public QObject {
         window->setProperty("allowClose", false);
         window->show();
     }
+    void codingSessionIndicatorsTrackRuntimeLifecycle() {
+        mindarchy::HandoffEvent started;
+        started.sessionId = QStringLiteral("ui-indicator-session");
+        started.eventId = QStringLiteral("ui-indicator-start");
+        started.sequence = 1;
+        started.type = mindarchy::HandoffEventType::Started;
+        started.taskTitle = QStringLiteral("Indicator smoke test");
+        QString error;
+        QVERIFY2(document->applyHandoffEvent(started, &error), qPrintable(error));
+        canvas->fit();
+        QTRY_VERIFY(!canvas->codingSessionIndicators().isEmpty());
+
+        auto *indicator = findVisual(canvas, QStringLiteral("codingSessionIndicator"));
+        auto *spinner = findVisual(canvas, QStringLiteral("codingSessionSpinner"));
+        QVERIFY(indicator); QVERIFY(spinner);
+        QTRY_VERIFY(spinner->property("running").toBool());
+        QCOMPARE(indicator->property("glowColor").value<QColor>(), QColor(QStringLiteral("#65aaff")));
+
+        mindarchy::HandoffEvent completed;
+        completed.sessionId = started.sessionId;
+        completed.eventId = QStringLiteral("ui-indicator-complete");
+        completed.sequence = 2;
+        completed.type = mindarchy::HandoffEventType::Completed;
+        completed.review = {{QStringLiteral("summary"), QStringLiteral("Indicator completed")}};
+        QVERIFY2(document->applyHandoffEvent(completed, &error), qPrintable(error));
+        QTRY_VERIFY(!spinner->property("running").toBool());
+        QCOMPARE(indicator->property("glowColor").value<QColor>(), QColor(QStringLiteral("#a5eeb4")));
+    }
     void initTestCase() {
         auto *shellTheme = new ShellTheme(shellThemeDirectory.path(), this);
         qmlRegisterSingletonInstance("Mindarchy", 1, 0, "ShellTheme", shellTheme);
@@ -1429,40 +1508,45 @@ class UiTest : public QObject {
             Engine map; map.setRecentDirectory(directory.path());
             QVERIFY(map.save(directory.filePath(QString("Keyboard %1.omm").arg(i))));
         }
-        QVERIFY(QFile::remove(directory.filePath("Keyboard 4.omm"))); // unavailable card sorts last
+        QVERIFY(QFile::remove(directory.filePath("Keyboard 4.omm")));
         window->resize(1380,900); window->setProperty("welcomeVisible",true);
         auto focused=[this](const QString &name) { return window->activeFocusItem() && window->activeFocusItem()->objectName()==name; };
-        QTRY_VERIFY(focused("welcomeCard0"));
-        QTest::keyClick(window,Qt::Key_Right); QVERIFY(focused("welcomeCard1"));
-        QTest::keyClick(window,Qt::Key_Down); QVERIFY(focused("welcomeCard4"));
-        QTest::keyClick(window,Qt::Key_Up); QVERIFY(focused("welcomeCard1"));
-        QTest::keyClick(window,Qt::Key_Home); QVERIFY(focused("welcomeCard0"));
-        QTest::keyClick(window,Qt::Key_End); QVERIFY(focused("welcomeCard4"));
-        QTest::keyClick(window,Qt::Key_Tab); QVERIFY(focused("welcomeNewMap"));
-        QTest::keyClick(window,Qt::Key_Tab); QVERIFY(focused("welcomeOpenMap"));
-        QTest::keyClick(window,Qt::Key_Return);
+        QTRY_VERIFY(focused("welcomeTemplateBlank"));
+        QTest::keyClick(window,Qt::Key_Right); QVERIFY(focused("welcomeTemplateClient"));
+        QTest::keyClick(window,Qt::Key_Down); QVERIFY(focused("welcomeTemplateMeeting"));
+        QTest::keyClick(window,Qt::Key_Up); QVERIFY(focused("welcomeTemplateClient"));
+        QTest::keyClick(window,Qt::Key_Home); QVERIFY(focused("welcomeTemplateBlank"));
+        QTest::keyClick(window,Qt::Key_End); QVERIFY(focused("welcomeTemplateMeeting"));
+        auto *home=window->findChild<QQuickItem *>("welcomeScreen"); QVERIFY(home);
+        auto *openAction=findVisual(home,"welcomeOpenFile"); QVERIFY(openAction);
+        openAction->forceActiveFocus(); QTest::keyClick(window,Qt::Key_Return);
         auto *picker=window->findChild<QObject *>("welcomeFilePicker"); QVERIFY(picker);
         QTRY_VERIFY(picker->property("visible").toBool());
         QTest::keyClick(QGuiApplication::focusWindow()?QGuiApplication::focusWindow():window,Qt::Key_Escape);
         QTRY_VERIFY(!picker->property("visible").toBool());
-        QTRY_VERIFY(focused("welcomeOpenMap"));
-        QTest::keyClick(window,Qt::Key_Tab); QVERIFY(focused("welcomeCard0"));
-        QTest::keyClick(window,Qt::Key_Backtab,Qt::ShiftModifier); QVERIFY(focused("welcomeOpenMap"));
-        QTest::keyClick(window,Qt::Key_Escape); QVERIFY(focused("welcomeNewMap"));
-        window->resize(600,640); QTest::keyClick(window,Qt::Key_End);
-        QTRY_VERIFY(focused("welcomeCard4"));
+        QTRY_VERIFY(focused("welcomeOpenFile"));
+        auto *firstLocal=findVisual(home,"welcomeLocalMap0"); QVERIFY(firstLocal);
+        firstLocal->forceActiveFocus(); QTest::keyClick(window,Qt::Key_Down);
+        QVERIFY(focused("welcomeLocalMap1"));
+        QTest::keyClick(window,Qt::Key_Home); QVERIFY(focused("welcomeOpenFile"));
+        QTest::keyClick(window,Qt::Key_Backtab,Qt::ShiftModifier);
+        QTest::keyClick(window,Qt::Key_Escape); QVERIFY(focused("welcomeTemplateBlank"));
+        window->resize(600,640);
+        auto *lastLocal=findVisual(home,"welcomeLocalMap5"); QVERIFY(lastLocal);
+        lastLocal->forceActiveFocus(); QTest::keyClick(window,Qt::Key_End);
+        QTRY_VERIFY(focused("welcomeLocalMap5"));
         auto *last=window->activeFocusItem();
         QTRY_VERIFY(last->mapToScene(QPointF(0,last->height())).y()<=window->height());
-        QTest::keyClick(window,Qt::Key_Home); QTRY_VERIFY(focused("welcomeCard0"));
-        QTest::keyClick(window,Qt::Key_Return);
+        auto *firstRow=findVisual(home,"welcomeLocalMap0"); QVERIFY(firstRow);
+        firstRow->forceActiveFocus(); QTest::keyClick(window,Qt::Key_Return);
         QTRY_VERIFY(!window->property("welcomeVisible").toBool());
         QCOMPARE(document->documentPath(),QFileInfo(directory.filePath("Keyboard 5.omm")).canonicalFilePath());
         window->resize(1380,900); document->setRecentDirectory(""); document->loadFixture(1);
-        window->setProperty("welcomeVisible",true); QTRY_VERIFY(focused("welcomeNewMap"));
+        window->setProperty("welcomeVisible",true); QTRY_VERIFY(focused("welcomeTemplateBlank"));
         QTest::keyClick(window,Qt::Key_Return);
         QTRY_VERIFY(!window->property("welcomeVisible").toBool()); QTRY_VERIFY(canvas->editing()); canvas->endEdit();
     }
-    void welcomeGridPreviewsAndOpening() {
+    void welcomeSectionsAndLocalMapOpening() {
         QTemporaryDir directory;
         QSettings views(directory.filePath("views.ini"),QSettings::IniFormat);
         ViewportState viewport(canvas,document,&views);
@@ -1474,29 +1558,41 @@ class UiTest : public QObject {
         }
         const QVariantList expectedView{1.4,234.,-120.};
         views.setValue(ViewportState::keyFor(directory.filePath("Project 6.omm")),expectedView); views.sync();
-        window->setProperty("welcomeVisible",true);
+        window->resize(1380,900); window->setProperty("welcomeVisible",true);
         auto *home=window->findChild<QQuickItem *>("welcomeScreen"); QTRY_VERIFY(home);
-        auto *grid=window->findChild<QQuickItem *>("welcomeGrid"); QVERIFY(grid);
+        auto *grid=window->findChild<QQuickItem *>("welcomeSectionsGrid"); QVERIFY(grid);
         QCOMPARE(grid->property("columns").toInt(),3);
-        QQuickItem *preview=nullptr; QTRY_VERIFY((preview=findVisual(home,"welcomeThumbnail0")));
-        QTRY_COMPARE_WITH_TIMEOUT(preview->property("status").toInt(),1,15000);
+        for(const auto &name : {"welcomeSectionNewMap","welcomeSectionLocalFiles","welcomeSectionSharedMaps",
+                                "welcomeTemplateBlank","welcomeTemplateClient","welcomeTemplateMeeting","welcomeOpenFile"})
+            QVERIFY2(window->findChild<QQuickItem *>(name),name);
+        auto *newSection=window->findChild<QQuickItem *>("welcomeSectionNewMap"); QVERIFY(newSection);
+        auto *localSection=window->findChild<QQuickItem *>("welcomeSectionLocalFiles"); QVERIFY(localSection);
+        auto *sharedSection=window->findChild<QQuickItem *>("welcomeSectionSharedMaps"); QVERIFY(sharedSection);
+        QTRY_VERIFY(newSection->width()>350);
+        QTRY_VERIFY(localSection->width()>350);
+        QTRY_VERIFY(sharedSection->width()>350);
+        QTRY_VERIFY(qAbs(newSection->y()-localSection->y())<1.0);
+        QTRY_VERIFY(qAbs(localSection->y()-sharedSection->y())<1.0);
         if(const auto path=qEnvironmentVariable("MINDARCHY_WELCOME_SCREENSHOT");!path.isEmpty()) {
             QTest::qWait(200); QVERIFY(window->grabWindow().save(path));
         }
         window->resize(800,900); QTRY_COMPARE(grid->property("columns").toInt(),2);
+        sharedSection=window->findChild<QQuickItem *>("welcomeSectionSharedMaps"); QVERIFY(sharedSection);
+        localSection=window->findChild<QQuickItem *>("welcomeSectionLocalFiles"); QVERIFY(localSection);
+        QTRY_VERIFY(sharedSection->width() > localSection->width() * 1.8);
         window->resize(600,900); QTRY_COMPARE(grid->property("columns").toInt(),1);
         window->resize(1380,900); QTRY_COMPARE(grid->property("columns").toInt(),3);
-        auto *card=findVisual(home,"welcomeCard0"); QVERIFY(card);
-        card->forceActiveFocus(); QTest::keyClick(window,Qt::Key_Space);
+        auto *local=findVisual(home,"welcomeLocalMap0"); QVERIFY(local);
+        local->forceActiveFocus(); QTest::keyClick(window,Qt::Key_Space);
         QTRY_VERIFY(!window->property("welcomeVisible").toBool());
         QCOMPARE(document->documentPath(),QFileInfo(directory.filePath("Project 6.omm")).canonicalFilePath());
         QVERIFY(document->nodeCount()>1);
         const auto actualView=canvas->persistentView();
         for(int i=0;i<3;++i) QVERIFY(qAbs(actualView[i].toDouble()-expectedView[i].toDouble())<1e-8);
-        // Empty-state creation is tested with a fresh document fixture.
         document->setRecentDirectory(""); document->loadFixture(1);
         window->setProperty("welcomeVisible",true);
-        auto *create=window->findChild<QQuickItem *>("welcomeNewMap"); QVERIFY(create);
+        auto *newHome=window->findChild<QQuickItem *>("welcomeScreen"); QTRY_VERIFY(newHome);
+        auto *create=findVisual(newHome,"welcomeTemplateBlank"); QVERIFY(create);
         create->forceActiveFocus(); QTest::keyClick(window,Qt::Key_Space);
         QTRY_VERIFY(!window->property("welcomeVisible").toBool());
         QTRY_VERIFY(canvas->editing()); canvas->endEdit();

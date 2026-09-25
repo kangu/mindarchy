@@ -20,8 +20,18 @@ FocusScope {
     property alias desktopMenuSet: desktopMenus
     function hideWindowsMenu(restoreFocus) { hostWindow.hideWindowsMenu(restoreFocus) }
     function openDocumentMenu() { openDialog.open() }
+    property int codingUpdateRootId: 0
+    property int codingUpdateNodeId: 0
+    property string codingUpdateTitle: ""
+    function openCodingAgentDialog() { codingAgentDialog.open() }
+    function showCodingSessionUpdate(rootId, nodeId, title) {
+        codingUpdateRootId = rootId; codingUpdateNodeId = nodeId; codingUpdateTitle = title
+        codingUpdateToast.open()
+    }
     DesktopMenus {
         id: desktopMenus; host: window.hostWindow; controller: window.controller; shortcutsWindow: windowsShortcuts
+        agentSettings: typeof handoffSettings !== "undefined" ? handoffSettings : null
+        onHandoffSettingsRequested: window.openCodingAgentDialog()
         onCommandChosen: { window.hideWindowsMenu(true); applicationMenu.close() }
         onMenusClosed: Qt.callLater(function() { if (!desktopMenus.popupOpen && Qt.platform.os === "windows") window.hideWindowsMenu(false) })
     }
@@ -35,6 +45,7 @@ FocusScope {
     readonly property bool modalTabBlocked: modalInteraction
     function commitForTabSwitch() { return !modalInteraction && commitEditor("") }
     function focusDocument() { canvas.forceActiveFocus() }
+    function openShareDialog() { if (commitEditor("")) shareDialog.open() }
     function startWelcomeMap() { canvas.fit(); canvas.beginEdit(1) }
     signal closeApproved()
     signal closeCancelled()
@@ -298,6 +309,30 @@ FocusScope {
     Shortcut { sequences: [StandardKey.Redo]; enabled: window.visible && window.enabled && !editor.activeFocus && !notes.activeFocus && !resourcePanel.editingResource; onActivated: controller.redo() }
 
     DateEntryDialog { id: dateDialog; controller: window.controller; canvas: canvas; parent: window.hostWindow.Overlay.overlay }
+
+    CodingAgentDialog {
+        id: codingAgentDialog; parent: window.hostWindow.Overlay.overlay; settings: typeof handoffSettings !== "undefined" ? handoffSettings : null
+        width: Math.min(520, window.width - 40); anchors.centerIn: parent
+    }
+
+    Popup {
+        id: codingUpdateToast; objectName: "codingSessionUpdateToast"
+        parent: window.hostWindow.Overlay.overlay
+        x: Math.max(12, parent.width - width - 20); y: 18
+        width: Math.min(420, parent.width - 24); padding: 14
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        background: Rectangle { radius: 12; color: ShellTheme.colors["#14242f"] || "#14242f"; border.color: ShellTheme.colors["#31505e"] || "#31505e" }
+        contentItem: RowLayout {
+            spacing: 12
+            Label { Layout.fillWidth: true; elide: Text.ElideRight; text: "Coding update · " + window.codingUpdateTitle }
+            Button {
+                text: "Show update"
+                onClicked: { canvas.revealNode(window.codingUpdateNodeId || window.codingUpdateRootId); codingUpdateToast.close() }
+            }
+            ToolButton { objectName: "dismissCodingUpdate"; text: "×"; onClicked: codingUpdateToast.close() }
+        }
+        Timer { interval: 12000; running: codingUpdateToast.opened; onTriggered: codingUpdateToast.close() }
+    }
 
     Dialog {
         id: closeDialog; objectName: "closeConfirmation"
@@ -788,6 +823,51 @@ FocusScope {
                         z: 11
                     }
                     NodeImageTools { id: nodeImageTools; anchors.fill: parent; z: 9; canvas: parent; controller: window.controller; hostWindow: window.hostWindow }
+                    Item {
+                        id: codingSessionIndicatorLayer
+                        objectName: "codingSessionIndicatorLayer"
+                        anchors.fill: parent
+                        z: 8
+                        enabled: false
+                        Repeater {
+                            model: canvas.codingSessionIndicators
+                            delegate: Item {
+                                id: codingSessionIndicator
+                                objectName: "codingSessionIndicator"
+                                required property var modelData
+                                property color glowColor: modelData.state === "running" ? "#65aaff" : "#a5eeb4"
+                                x: modelData.x; y: modelData.y
+                                width: modelData.width; height: modelData.height
+                                Rectangle {
+                                    objectName: "codingSessionGlowOuter"
+                                    x: -9; y: -9; width: parent.width + 18; height: parent.height + 18
+                                    radius: Math.min(16, height / 2); color: "transparent"
+                                    border.color: codingSessionIndicator.glowColor; border.width: 5; opacity: 0.10
+                                }
+                                Rectangle {
+                                    objectName: "codingSessionGlowMiddle"
+                                    x: -5; y: -5; width: parent.width + 10; height: parent.height + 10
+                                    radius: Math.min(14, height / 2); color: "transparent"
+                                    border.color: codingSessionIndicator.glowColor; border.width: 3; opacity: 0.18
+                                }
+                                Rectangle {
+                                    objectName: "codingSessionGlowInner"
+                                    x: -2; y: -2; width: parent.width + 4; height: parent.height + 4
+                                    radius: Math.min(12, height / 2); color: "transparent"
+                                    border.color: codingSessionIndicator.glowColor; border.width: 2; opacity: 0.36
+                                }
+                                BusyIndicator {
+                                    objectName: "codingSessionSpinner"
+                                    x: modelData.spinnerX - codingSessionIndicator.x
+                                    y: modelData.spinnerY - codingSessionIndicator.y
+                                    width: 16; height: 16
+                                    visible: modelData.state === "running"
+                                    running: visible
+                                    palette.highlight: codingSessionIndicator.glowColor
+                                }
+                            }
+                        }
+                    }
                     onImageMenuRequested: function(id,x,y) { nodeImageTools.showMenu(id,x,y) }
                     onImagePreviewRequested: function(id) { nodeImageTools.preview(id) }
                     onCommitRequested: window.commitEditor("")

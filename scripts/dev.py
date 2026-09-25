@@ -46,9 +46,9 @@ def main():
     cache_text = cache.read_text() if cache.exists() else ''
     if not cache.exists() or args.qt or not testing_enabled(cache_text):
         run(configure)
-    targets = {'build': ['mindarchy'], 'check': ['mindarchy-tests-fast'],
+    targets = {'build': ['mindarchy', 'mindarchy-handoff'], 'check': ['mindarchy-tests-fast'],
                'ui': ['ui_test'], 'ui-extended': ['ui_test'], 'native': ['mindarchy-tests-native'],
-               'live': ['ui_test'], 'full': ['mindarchy', 'mindarchy-tests']}
+               'live': ['ui_test'], 'full': ['mindarchy', 'mindarchy-handoff', 'mindarchy-tests']}
     run(['cmake', '--build', build, '--config', 'Release', '--target', *targets[args.mode], '--parallel', args.jobs])
     if args.mode == 'live':
         os.environ.setdefault('MINDMAP_LIVE_TEST_MS', '1600')

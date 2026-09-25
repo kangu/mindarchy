@@ -8,10 +8,13 @@
 #include <memory>
 #include <vector>
 
+namespace mindarchy { class HandoffServer; }
+
 class QTimer;
 class Engine;
 class QQuickWindow;
 class MacDocumentWindow;
+class ShareCoordinator;
 
 // One desktop application owns document workspaces grouped in real windows.
 class MacApplication : public QObject {
@@ -23,7 +26,9 @@ public:
     Launch startOrForward(const QStringList &files, bool fresh, bool welcome = false);
     void start(const QStringList &files, bool fresh, const QString &theme = {});
     QQuickWindow *open(const QString &path = {}, const QString &theme = {});
+    QQuickWindow *openExternal(const QString &path, const QString &theme = {});
     QQuickWindow *openWelcomeWindow();
+    Q_INVOKABLE void openSharedMap(const QString &serverUrl, const QString &mapId);
     bool requestQuit();
     QVariantList windows() const;
     void activate(qint64 id);
@@ -46,8 +51,9 @@ public:
 private:
     friend class MacDocumentWindow;
     void remove(MacDocumentWindow *document);
-    QQuickWindow *createHost(Engine *engine);
+    QQuickWindow *createHost(Engine *engine, ShareCoordinator *share);
     void moveDocument(MacDocumentWindow *document, QQuickWindow *host);
+    QQuickWindow *openDocument(const QString &path, const QString &theme, bool reuseWelcome, bool joinActiveTabGroup);
     bool prepareTabCommand();
     void command(const QString &action, const QString &path);
     QString m_directory, m_error;
@@ -62,4 +68,5 @@ private:
     bool m_quitting = false;
     bool m_restoringTabs = false;
     QTimer *m_tabTimer = nullptr;
+    std::unique_ptr<mindarchy::HandoffServer> m_handoffServer;
 };

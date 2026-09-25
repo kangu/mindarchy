@@ -7,6 +7,7 @@
 #include "recentdocuments.h"
 #include "recentpreview.h"
 #include "sharecoordinator.h"
+#include "handoff/handoffserver.h"
 #include <QQmlComponent>
 #include <QQmlContext>
 #include <QLocalSocket>
@@ -22,6 +23,7 @@
 #ifdef Q_OS_MACOS
 void installMacFileMenu(QWindow *, std::function<void(QString,QString)>, std::function<QVariantList()>);
 void installMacHelpMenu(QWindow *);
+void installMacHelpMenu(QWindow *, std::function<void()>);
 void installMacToolbar(QWindow *);
 void installMacWindowMenu(QWindow *, std::function<QVariantList()>, std::function<void(qint64)>);
 void installMacReopenHandler(QWindow *, std::function<void()>);
@@ -98,7 +100,8 @@ public:
         context.setContextProperty("nativeCloseAvailable",QGuiApplication::platformName()=="cocoa" || QGuiApplication::platformName()=="windows");
         share=new ShareCoordinator(&engine,this);
         context.setContextProperty("share",share);
-        window=application->m_openTarget ? application->m_openTarget.data() : application->createHost(&engine);
+        context.setContextProperty("handoffSettings",application->m_handoffServer.get());
+        window=application->m_openTarget ? application->m_openTarget.data() : application->createHost(&engine,share);
         if(!window) return false;
         QQmlComponent component(&application->m_qml,QUrl("qrc:/qml/DocumentWorkspace.qml"));
         workspace=qobject_cast<QQuickItem *>(component.createWithInitialProperties({{"hostWindow",QVariant::fromValue(window)},{"parent",QVariant::fromValue(window->contentItem())}},&context));
@@ -137,6 +140,12 @@ public:
         installWindowsDialogs(&engine,window,workspace);
 #endif
         connect(&engine,&Engine::changed,this,[this] { session->setDocument(engine.documentPath()); application->updateTabs(); });
+        connect(application->m_handoffServer.get(), &mindarchy::HandoffServer::updateAccepted, this,
+            [this](Engine *target, int rootNodeId, int newestNodeId, const QString &title) {
+                if (target != &engine || !workspace) return;
+                QMetaObject::invokeMethod(workspace, "showCodingSessionUpdate",
+                    Q_ARG(QVariant, rootNodeId), Q_ARG(QVariant, newestNodeId), Q_ARG(QVariant, title));
+            });
         connect(&engine,&Engine::tabActionRequested,this,[this](QString action,qint64 target) { application->m_active=window; application->tabAction(action,target); });
         connect(&engine,&Engine::newDocumentRequested,this,[this] { application->openWelcomeWindow(); });
         connect(&engine,&Engine::openDocumentRequested,this,[this](QString file) { application->open(file); });
@@ -193,6 +202,50 @@ MacApplication::MacApplication(QString directory,QObject *parent) : QObject(pare
     connect(&m_qml,&QQmlEngine::warnings,this,[](const QList<QQmlError> &errors) {
         for(const auto &e:errors) fprintf(stderr,"QML: %s\n",qPrintable(e.toString()));
     });
+    m_handoffServer = std::make_unique<mindarchy::HandoffServer>();
+    m_handoffServer->setActiveEngineProvider([this] { return activeDocument(); });
+    m_handoffServer->setSessionEngineResolver([this](const QString &sessionId) -> Engine * {
+        QSettings registry(m_directory + QStringLiteral("/coding-handoff.ini"), QSettings::IniFormat);
+        const QString key = QString::fromLatin1(QCryptographicHash::hash(sessionId.toUtf8(), QCryptographicHash::Sha256).toHex());
+        const QString identity = registry.value(QStringLiteral("sessions/") + key).toString();
+        Engine *match = nullptr;
+        for (auto *document : m_documents) {
+            if (!document->engine.handoffSessionRoot(sessionId)) continue;
+            if (!identity.isEmpty() && document->engine.documentIdentity() != identity) continue;
+            if (match) return nullptr;
+            match = &document->engine;
+        }
+        return match;
+    });
+    m_handoffServer->setSessionKnownPredicate([this](const QString &sessionId) {
+        QSettings registry(m_directory + QStringLiteral("/coding-handoff.ini"), QSettings::IniFormat);
+        const QString key = QString::fromLatin1(QCryptographicHash::hash(sessionId.toUtf8(), QCryptographicHash::Sha256).toHex());
+        return registry.contains(QStringLiteral("sessions/") + key);
+    });
+    m_handoffServer->setSessionAcceptedCallback([this](const QString &sessionId, Engine *engine) {
+        QSettings registry(m_directory + QStringLiteral("/coding-handoff.ini"), QSettings::IniFormat);
+        const QString key = QString::fromLatin1(QCryptographicHash::hash(sessionId.toUtf8(), QCryptographicHash::Sha256).toHex());
+        registry.setValue(QStringLiteral("sessions/") + key, engine->documentIdentity());
+        registry.sync();
+    });
+    m_handoffServer->setDocumentsProvider([this] {
+        QJsonArray result;
+        for (auto *document : m_documents)
+            result.append(QJsonObject{{"id", QString::number(document->id)}, {"title", document->engine.documentName()}});
+        return result;
+    });
+    m_handoffServer->setDocumentEngineResolver([this](const QString &id) -> Engine * {
+        bool ok = false;
+        const qint64 numericId = id.toLongLong(&ok);
+        if (!ok) return nullptr;
+        for (auto *document : m_documents)
+            if (document->id == numericId) return &document->engine;
+        return nullptr;
+    });
+    if (m_handoffServer->enabled()) {
+        QString listenError;
+        if (!m_handoffServer->start(&listenError)) m_error = listenError;
+    }
 }
 MacApplication::~MacApplication() {
     QSet<QQuickWindow *> hosts;
@@ -225,7 +278,7 @@ MacApplication::Launch MacApplication::startOrForward(const QStringList &files,b
                 const auto request=QJsonDocument::fromJson(socket->readLine()).object();
                 if(m_quitting) { socket->write("busy\n"); socket->disconnectFromServer(); return; }
                 const auto files=request["files"].toArray();
-                for(const auto &file:files) open(file.toString());
+                for(const auto &file:files) openExternal(file.toString());
                 if(request["new"].toBool()) open();
                 else if(request["welcome"].toBool()) openWelcomeWindow();
                 else if(files.isEmpty()) reopen();
@@ -239,14 +292,16 @@ void MacApplication::start(const QStringList &files,bool fresh,const QString &th
 #ifdef Q_OS_MACOS
     if(QGuiApplication::platformName()=="cocoa") {
     installMacFileMenu(&m_menuOwner,[this](QString action,QString path) { command(action,path); },[this] { return RecentDocuments(m_directory).list(); });
-    installMacHelpMenu(&m_menuOwner);
+    installMacHelpMenu(&m_menuOwner, [this] {
+        if (auto *workspace = activeWorkspace()) QMetaObject::invokeMethod(workspace, "openCodingAgentDialog");
+    });
     installMacWindowMenu(&m_menuOwner,[this] { return windows(); },[this](qint64 id) { activate(id); });
     installMacReopenHandler(&m_menuOwner,[this] { reopen(); });
     }
 #endif
     m_restoringTabs=true;
     const auto paths=files.isEmpty()&&!fresh?DocumentSession::unfinishedPaths(m_directory):files;
-    for(const auto &path:paths) open(path,theme);
+    for(const auto &path:paths) openExternal(path,theme);
     if(m_documents.empty()) { auto *host=open({},theme); if(host && files.isEmpty() && !fresh) host->setProperty("welcomeVisible",true); }
     if(files.isEmpty() && !fresh) {
         QSettings saved(m_directory+"/tabs.ini",QSettings::IniFormat);
@@ -276,14 +331,21 @@ void MacApplication::start(const QStringList &files,bool fresh,const QString &th
     connect(m_tabTimer,&QTimer::timeout,this,[this] { updateTabs(); saveTabs(); }); m_tabTimer->start();
 }
 QQuickWindow *MacApplication::open(const QString &path,const QString &theme) {
+    return openDocument(path,theme,true,false);
+}
+QQuickWindow *MacApplication::openExternal(const QString &path,const QString &theme) {
+    return openDocument(path,theme,false,true);
+}
+QQuickWindow *MacApplication::openDocument(const QString &path,const QString &theme,bool reuseWelcome,bool joinActiveTabGroup) {
     if(m_quitting) return nullptr;
     if(!path.isEmpty()) for(auto *document:m_documents) {
         if(QFileInfo(document->engine.documentPath()).canonicalFilePath()==QFileInfo(path).canonicalFilePath() && !document->engine.documentPath().isEmpty() && QFileInfo(path).exists()) {
             activate(document->id); return document->window;
         }
     }
-    // The welcome host owns an untouched editor, reused for the first map.
-    for(auto *existing:m_documents) if(existing->window->property("welcomeVisible").toBool() && !path.endsWith(".recovery")) {
+    // In-app Open map reuses the untouched Welcome editor; OS file-open events
+    // must retain Welcome and open their document separately.
+    if(reuseWelcome) for(auto *existing:m_documents) if(existing->window->property("welcomeVisible").toBool() && !path.endsWith(".recovery")) {
         if(!path.isEmpty() && !existing->engine.open(path)) { m_error=existing->engine.error(); return nullptr; }
         if(!theme.isEmpty()) existing->engine.setThemeId(theme);
         existing->window->setProperty("welcomeVisible",false);
@@ -292,8 +354,18 @@ QQuickWindow *MacApplication::open(const QString &path,const QString &theme) {
         if(canvas && path.isEmpty()) { canvas->fit(); canvas->beginEdit(1); }
         return existing->window;
     }
+    QPointer<QQuickWindow> previousTarget;
+    if(joinActiveTabGroup) {
+        previousTarget=m_openTarget;
+        auto *active=activeWindow();
+        int peerCount=0;
+        for(auto *document:m_documents) if(document->window==active) ++peerCount;
+        m_openTarget=active && peerCount>1 ? active : nullptr;
+    }
     auto *document=new MacDocumentWindow(this,m_nextId++);
-    if(!document->load(path,theme)) {
+    const bool loaded=document->load(path,theme);
+    if(joinActiveTabGroup) m_openTarget=previousTarget;
+    if(!loaded) {
         if(m_error.isEmpty()) m_error=document->engine.error();
         fprintf(stderr,"Could not open document: %s\n",qPrintable(m_error));
         auto *host=document->window;
@@ -309,6 +381,50 @@ QQuickWindow *MacApplication::openWelcomeWindow() {
     home->setProperty("welcomeVisible",true);
     QMetaObject::invokeMethod(home,"refreshWelcome");
     return home;
+}
+void MacApplication::openSharedMap(const QString &serverUrl, const QString &mapId) {
+    if (serverUrl.trimmed().isEmpty() || mapId.trimmed().isEmpty()) return;
+    MacDocumentWindow *target = nullptr;
+    for (auto *document : m_documents)
+        if (document->window->property("welcomeVisible").toBool()) {
+            target = document;
+            break;
+        }
+    if (!target) {
+        auto *home = openWelcomeWindow();
+        if (!home) return;
+        for (auto *document : m_documents)
+            if (document->window == home) { target = document; break; }
+    }
+    if (!target || !target->share) return;
+    target->window->setProperty("welcomeErrorText", QString());
+    if (auto *previous = target->window->property("sharedMapOpenPending").value<QObject *>()) delete previous;
+    auto *pending = new QObject(target);
+    auto *share = target->share;
+    QPointer<MacDocumentWindow> guardedTarget(target);
+    target->window->setProperty("sharedMapOpenPending", QVariant::fromValue<QObject *>(pending));
+    connect(share, &ShareCoordinator::sharedMapOpened, pending,
+            [this, pending, guardedTarget, share, mapId](const QString &openedId, const QString &) {
+        if (openedId != mapId) return;
+        QObject::disconnect(share, nullptr, pending, nullptr);
+        pending->deleteLater();
+        if (!guardedTarget || !guardedTarget->window) return;
+        guardedTarget->window->setProperty("sharedMapOpenPending", QVariant::fromValue<QObject *>(nullptr));
+        guardedTarget->window->setProperty("welcomeErrorText", QString());
+        guardedTarget->window->setProperty("welcomeVisible", false);
+        activate(guardedTarget->id);
+    });
+    connect(share, &ShareCoordinator::operationFailed, pending,
+            [pending, guardedTarget, share, mapId](const QString &message) {
+        if (share->mapId() != mapId || !guardedTarget || !guardedTarget->window ||
+            !guardedTarget->window->property("welcomeVisible").toBool()) return;
+        QObject::disconnect(share, nullptr, pending, nullptr);
+        guardedTarget->window->setProperty("sharedMapOpenPending", QVariant::fromValue<QObject *>(nullptr));
+        guardedTarget->window->setProperty("welcomeErrorText", message);
+        pending->deleteLater();
+    });
+    share->chooseServer(serverUrl);
+    share->joinSharedMap(mapId);
 }
 void MacApplication::workspaceClosed() {
     for(auto *document:m_documents) if(document->workspace==sender()) {
@@ -464,7 +580,7 @@ void MacApplication::tabAction(const QString &action,qint64 target) {
     } else if(action=="detach") {
         int count=0; for(auto *d:m_documents) if(d->window==current) ++count;
         if(count>1) {
-            auto *host=createHost(&selected->engine);
+            auto *host=createHost(&selected->engine,selected->share);
             if(host) {
                 host->setProperty("outlineVisible",current->property("outlineVisible"));
                 host->setProperty("inspectorVisible",current->property("inspectorVisible"));
@@ -537,16 +653,16 @@ void MacApplication::saveTabs() {
     for(auto *d:m_documents) if(d->workspace==activeWorkspace()) saved.setValue("activeDocument",d->session->recoveryPath());
     saved.sync();
 }
-QQuickWindow *MacApplication::createHost(Engine *engine) {
+QQuickWindow *MacApplication::createHost(Engine *engine, ShareCoordinator *share) {
     auto *context=new QQmlContext(m_qml.rootContext(),this);
     context->setContextProperty("engine",engine);
     context->setContextProperty("sharedWindowManaged",true);
     context->setContextProperty("deferWindowShow",true);
+    context->setContextProperty("desktopApplication",this);
+    context->setContextProperty("share",share);
     QQmlComponent component(&m_qml,QUrl("qrc:/qml/Main.qml"));
     auto *host=qobject_cast<QQuickWindow *>(component.create(context));
     if(!host) { m_error=component.errorString(); delete context; return nullptr; }
-    auto *share=new ShareCoordinator(engine,host);
-    context->setContextProperty("share",share);
     context->setParent(host);
     connect(host,&QWindow::activeChanged,this,[this,host] { if(host->isActive() && host->isVisible()) m_active=host; });
     connect(host,SIGNAL(tabMoveRequested(double,int)),this,SLOT(moveTab(double,int)));

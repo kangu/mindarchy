@@ -9,19 +9,23 @@ FocusScope {
     objectName: "welcomeScreen"
     required property var host
     property var maps: []
+    property var sharedMaps: []
+    property string errorText: ""
+    property string locatePath: ""
     readonly property color ink: host.ink
     readonly property color muted: host.muted
     readonly property color surface: ShellTheme.colors["#172129"] || "#172129"
     readonly property color line: ShellTheme.colors["#2a3b46"] || "#2a3b46"
-    property string errorText: ""
-    function refresh() { maps = host.controller ? host.controller.recentMaps() : [] }
-    property var pickerFocus: null
-    function openDocument() { pickerFocus = host.activeFocusItem; picker.open() }
-    function restorePickerFocus() {
-        host.requestActivate()
-        pickerFocusTimer.restart()
+    readonly property int columns: width >= 1100 ? 3 : width >= 720 ? 2 : 1
+
+    function refresh() {
+        maps = host.controller ? host.controller.recentMaps() : []
+        sharedMaps = host.sharingCoordinator ? host.sharingCoordinator.recentSharedMaps : []
+        if (host.welcomeErrorText) errorText = host.welcomeErrorText
     }
-    function control(slot) { return slot === 0 ? newMap : slot === 1 ? openMap : cards.itemAt(slot - 2) }
+    function openDocument() { pickerFocus = host.activeFocusItem; picker.open() }
+    property var pickerFocus: null
+    function restorePickerFocus() { host.requestActivate(); pickerFocusTimer.restart() }
     function focusControl(item) {
         if (!item || !item.enabled) return
         item.forceActiveFocus(Qt.TabFocusReason)
@@ -36,83 +40,109 @@ FocusScope {
         else if (y + item.height > target + flick.height - 8) target = y + item.height - flick.height + 8
         flick.contentY = Math.max(0, Math.min(target, flick.contentHeight - flick.height))
     }
-    function focusCard(index, step) {
-        while (index >= 0 && index < 6) {
-            var item = cards.itemAt(index)
-            if (item && item.enabled) { focusControl(item); return true }
-            index += step
+    function controls(group) {
+        var result = []
+        if (group === "new") return [blankMap, clientTemplate, meetingTemplate]
+        if (group === "local") {
+            result.push(openFile)
+            for (var i = 0; i < localRows.count; ++i) result.push(localRows.itemAt(i))
+            return result
         }
-        return false
+        for (var j = 0; j < sharedRows.count; ++j) result.push(sharedRows.itemAt(j))
+        if (signInShared.visible) result.push(signInShared)
+        return result
     }
-    function navigate(event, slot) {
+    function navigate(event, source, group) {
         if (event.modifiers & (Qt.ControlModifier | Qt.MetaModifier | Qt.AltModifier)) return
-        var key = event.key
-        if (key === Qt.Key_Tab || key === Qt.Key_Backtab) {
+        if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
             event.accepted = true
-            var direction = key === Qt.Key_Backtab || (event.modifiers & Qt.ShiftModifier) ? -1 : 1
-            for (var i = 1; i <= 8; ++i) {
-                var next = control((slot + i * direction + 8) % 8)
-                if (next && next.enabled) { focusControl(next); return }
+            if (!event.isAutoRepeat) source.clicked()
+            return
+        }
+        if (event.key === Qt.Key_Escape) { event.accepted = true; focusControl(blankMap); return }
+        var items = controls(group)
+        if (event.key === Qt.Key_Home || event.key === Qt.Key_End) {
+            event.accepted = true
+            var step = event.key === Qt.Key_Home ? 1 : -1
+            var index = event.key === Qt.Key_Home ? 0 : items.length - 1
+            while (index >= 0 && index < items.length) {
+                if (items[index] && items[index].enabled) { focusControl(items[index]); return }
+                index += step
             }
-        } else if (key === Qt.Key_Return || key === Qt.Key_Enter || key === Qt.Key_Space) {
-            event.accepted = true
-            if (!event.isAutoRepeat) control(slot).clicked()
-        } else if (key === Qt.Key_Escape) {
-            event.accepted = true; focusControl(newMap)
-        } else if (key === Qt.Key_Home || key === Qt.Key_End) {
-            event.accepted = true
-            if (!focusCard(key === Qt.Key_Home ? 0 : 5, key === Qt.Key_Home ? 1 : -1)) focusControl(newMap)
-        } else if ([Qt.Key_Left,Qt.Key_Right,Qt.Key_Up,Qt.Key_Down].indexOf(key) >= 0) {
-            event.accepted = true
-            if (slot < 2) {
-                if (key === Qt.Key_Down) focusCard(0,1)
-                else if (key === Qt.Key_Left) focusControl(openMap)
-                else if (key === Qt.Key_Right) focusControl(newMap)
-                return
-            }
-            var index = slot - 2
-            if (key === Qt.Key_Up && index < grid.columns) { focusControl(newMap); return }
-            var step = key === Qt.Key_Up ? -grid.columns : key === Qt.Key_Down ? grid.columns : key === Qt.Key_Left ? -1 : 1
-            // Horizontal movement stays in its row; vertical movement follows columns.
-            var nextIndex = index + step
-            while (nextIndex >= 0 && nextIndex < 6) {
-                if (Math.abs(step) === 1 && (key === Qt.Key_Left || key === Qt.Key_Right) && Math.floor(nextIndex/grid.columns) !== Math.floor(index/grid.columns)) break
-                var target = cards.itemAt(nextIndex)
-                if (target && target.enabled) { focusControl(target); break }
-                nextIndex += step
-            }
+            return
+        }
+        if ([Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down].indexOf(event.key) < 0) return
+        event.accepted = true
+        var direction = (event.key === Qt.Key_Left || event.key === Qt.Key_Up) ? -1 : 1
+        var current = items.indexOf(source)
+        if (current < 0) current = direction > 0 ? -1 : 0
+        for (var offset = 1; offset <= items.length; ++offset) {
+            var next = (current + offset * direction + items.length) % items.length
+            if (items[next] && items[next].enabled) { focusControl(items[next]); return }
         }
     }
     function openMap(path) {
-        if (host.controller.open(path)) { errorText = ""; host.welcomeVisible = false; host.focusDocument() }
-        else errorText = host.controller.error
+        if (host.controller.open(path)) {
+            errorText = ""; host.welcomeErrorText = ""; host.welcomeVisible = false; host.focusDocument()
+        } else errorText = host.controller.error
     }
-    Connections { target: home.host; function onActiveChanged() { if (home.host.active) home.refresh() } }
+    function locateMissing(path) { locatePath = path; picker.open() }
+    function createTemplate(id) {
+        if (id === "blank") { host.startWelcomeMap(); return }
+        if (!host.controller || !host.controller.loadWelcomeTemplate(id)) {
+            errorText = host.controller ? host.controller.error : "Could not create this map. Please try again."
+            if (!errorText) errorText = "Could not create this map. Please try again."
+            return
+        }
+        errorText = ""; host.welcomeErrorText = ""; host.startWelcomeMap()
+    }
+    function openShared(entry) {
+        if (!entry || !host.sharingCoordinator || host.sharingCoordinator.reconnecting) return
+        if (typeof desktopApplication !== "undefined" && desktopApplication)
+            desktopApplication.openSharedMap(entry.serverUrl, entry.mapId)
+        else if (host.sharingCoordinator) host.sharingCoordinator.joinSharedMap(entry.mapId)
+    }
+
+    Connections {
+        target: home.host
+        function onActiveChanged() { if (home.host.active) home.refresh() }
+        function onWelcomeErrorTextChanged() { home.errorText = home.host.welcomeErrorText }
+    }
+    Connections {
+        target: home.host.sharingCoordinator
+        function onRecentSharedMapsChanged() { home.refresh() }
+        function onSignedInChanged() { home.refresh() }
+        function onReconnectingChanged() { home.refresh() }
+    }
     Timer { id: scrollFocusTimer; interval: 0; onTriggered: home.ensureVisible(home.host.activeFocusItem) }
-    Timer { id: pickerFocusTimer; interval: 0; onTriggered: if (home.visible) home.focusControl(home.pickerFocus || openMap) }
-    Timer { id: initialFocusTimer; interval: 0; onTriggered: if (!home.maps.length || !home.focusCard(0,1)) home.focusControl(newMap) }
+    Timer { id: pickerFocusTimer; interval: 0; onTriggered: if (home.visible) home.focusControl(home.pickerFocus || openFile) }
+    Timer { id: initialFocusTimer; interval: 0; onTriggered: home.focusControl(blankMap) }
     Component.onCompleted: { refresh(); initialFocusTimer.start() }
+
     FileDialog {
-        id: picker; objectName: "welcomeFilePicker"; title: "Open a mindmap"
+        id: picker
+        objectName: "welcomeFilePicker"
+        title: home.locatePath ? "Locate “%1”".arg(home.locatePath.split("/").pop()) : "Open a mindmap"
         nameFilters: ["Mindarchy maps (*.omm *.json)"]
-        onAccepted: { home.openMap(host.activeWorkspace.localPath(selectedFile)); if (host.welcomeVisible) home.restorePickerFocus() }
-        onRejected: home.restorePickerFocus()
+        onAccepted: { home.locatePath = ""; home.openMap(host.activeWorkspace.localPath(selectedFile)); if (host.welcomeVisible) home.restorePickerFocus() }
+        onRejected: { home.locatePath = ""; home.restorePickerFocus() }
     }
+
     Rectangle { anchors.fill: parent; color: host.color }
-    // The native caption controls retain the same reserved toolbar space.
     RowLayout {
         anchors.top: parent.top; anchors.left: parent.left; anchors.right: parent.right
         anchors.leftMargin: host.integratedMacToolbar ? 108 : 32
         anchors.rightMargin: 28 + host.windowsCaptionWidth
-        height: 64
+        height: 58
         DragHandler { target: null; acceptedButtons: Qt.LeftButton; onActiveChanged: if (active) home.host.startSystemMove() }
         Label { text: "mindarchy"; color: home.ink; font.pixelSize: 17; font.weight: Font.DemiBold; font.letterSpacing: -.4 }
         Item { Layout.fillWidth: true }
         Label { text: "A little space to think."; color: home.muted; font.pixelSize: 12; visible: home.width > 760 }
     }
+
     ScrollView {
         id: scroll
-        anchors.fill: parent; anchors.topMargin: 90
+        anchors.fill: parent; anchors.topMargin: 70
         clip: true; ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
         contentWidth: availableWidth
         Connections {
@@ -121,107 +151,203 @@ FocusScope {
             function onHeightChanged() { scrollFocusTimer.restart() }
         }
         ColumnLayout {
-            width: Math.min(1180, scroll.availableWidth - (home.width < 700 ? 40 : 88))
+            width: Math.min(1320, scroll.availableWidth - (home.width < 720 ? 28 : 64))
             x: (scroll.availableWidth-width)/2
-            spacing: 24
+            spacing: 20
             RowLayout {
                 Layout.fillWidth: true; spacing: 20
                 ColumnLayout {
-                    Layout.fillWidth: true; spacing: 9
-                    Label { text: "Welcome back."; color: home.ink; font.pixelSize: home.width < 700 ? 28 : 36; font.weight: Font.DemiBold; font.letterSpacing: -1 }
-                    Label { text: home.maps.length ? "Pick up a thought. Or start something new." : "Your next idea starts here."; color: home.muted; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true }
-                }
-                Button {
-                    id: openMap; objectName: "welcomeOpenMap"
-                    focusPolicy: Qt.StrongFocus
-                    Keys.onPressed: function(event) { home.navigate(event,1) }
-                    onActiveFocusChanged: if (activeFocus) home.ensureVisible(openMap)
-                    text: "Open map"; Accessible.name: text
-                    onClicked: home.openDocument()
-                    padding: 14
-                    background: Rectangle { radius: 8; color: openMap.hovered ? home.surface : "transparent"; border.color: openMap.activeFocus ? home.ink : home.line }
-                    contentItem: Text { text: openMap.text; color: home.ink; font.pixelSize: 13; horizontalAlignment: Text.AlignHCenter }
-                }
-                Button {
-                    id: newMap; objectName: "welcomeNewMap"
-                    focusPolicy: Qt.StrongFocus
-                    Keys.onPressed: function(event) { home.navigate(event,0) }
-                    onActiveFocusChanged: if (activeFocus) home.ensureVisible(newMap)
-                    text: "+  New map"; Accessible.name: "Create a new map"
-                    onClicked: host.startWelcomeMap()
-                    padding: 14
-                    background: Rectangle { radius: 8; color: newMap.hovered ? "#b2e4ce" : "#98d5bd"; border.width: newMap.activeFocus ? 2 : 0; border.color: home.ink }
-                    contentItem: Text { text: newMap.text; color: "#142a23"; font.pixelSize: 13; font.weight: Font.DemiBold; horizontalAlignment: Text.AlignHCenter }
+                    Layout.fillWidth: true; spacing: 4
+                    Label { text: "Welcome back."; color: home.ink; font.pixelSize: home.width < 720 ? 26 : 32; font.weight: Font.DemiBold; font.letterSpacing: -.8 }
+                    Label { text: "Start something new, pick up a local map, or continue a shared one."; color: home.muted; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true }
                 }
             }
             Label { text: home.errorText; visible: text.length > 0; color: "#ed9e91"; wrapMode: Text.Wrap; Layout.fillWidth: true }
-            RowLayout {
-                Layout.fillWidth: true; Layout.topMargin: 12
-                Label { text: "RECENT MAPS"; color: home.muted; font.pixelSize: 10; font.letterSpacing: 2; font.weight: Font.DemiBold }
-                Item { Layout.fillWidth: true }
-                Label { text: home.maps.length ? "Most recent first" : "Your maps will appear here"; color: home.muted; font.pixelSize: 11 }
-            }
+
             GridLayout {
-                id: grid; objectName: "welcomeGrid"
+                id: sectionsGrid; objectName: "welcomeSectionsGrid"
                 Layout.fillWidth: true
-                columns: home.width >= 960 ? 3 : home.width >= 620 ? 2 : 1
-                rowSpacing: 20; columnSpacing: 20
-                Repeater {
-                    id: cards
-                    model: 6
-                    delegate: Button {
-                        id: card
-                        required property int index
-                        readonly property var map: index < home.maps.length ? home.maps[index] : null
-                        objectName: "welcomeCard" + index
-                        Layout.fillWidth: true; Layout.preferredWidth: 1
-                        Layout.preferredHeight: Math.max(190, Math.min(280, (home.height-285)/2))
-                        padding: 0; hoverEnabled: true; focusPolicy: Qt.StrongFocus
-                        Keys.onPressed: function(event) { home.navigate(event,index+2) }
-                        onActiveFocusChanged: if (activeFocus) home.ensureVisible(card)
-                        Accessible.description: "Recent map slot " + (index+1) + " of 6. Use arrow keys to navigate and Enter to open."
-                        enabled: !map || map.available
-                        Accessible.name: map ? "Open " + map.name + (map.available ? "" : ", file unavailable") : "Create a new map"
-                        onClicked: { if (map) home.openMap(map.path); else host.startWelcomeMap() }
-                        background: Rectangle {
-                            color: home.surface; radius: 12
-                            border.width: card.activeFocus ? 2 : 1
-                            border.color: card.activeFocus ? home.ink : card.hovered ? home.muted : home.line
-                            Behavior on border.color { ColorAnimation { duration: 120 } }
+                columns: home.columns
+                rowSpacing: 14; columnSpacing: 14
+
+                Rectangle {
+                    id: newSection; objectName: "welcomeSectionNewMap"
+                    Layout.row: 0; Layout.column: 0; Layout.fillWidth: true
+                    Layout.alignment: Qt.AlignTop
+                    color: home.surface; radius: 10; border.color: home.line
+                    implicitHeight: newContent.implicitHeight + 28
+                    ColumnLayout {
+                        id: newContent; anchors.fill: parent; anchors.margins: 14; spacing: 9
+                        Label { text: "New map"; color: home.ink; font.pixelSize: 16; font.weight: Font.DemiBold }
+                        Label { text: "Choose a starting point"; color: home.muted; font.pixelSize: 11 }
+                        Button {
+                            id: blankMap; objectName: "welcomeTemplateBlank"; text: "Blank map"
+                            Layout.fillWidth: true; focusPolicy: Qt.StrongFocus; Accessible.name: "Create a blank map"
+                            Keys.onPressed: function(event) { home.navigate(event, blankMap, "new") }
+                            onActiveFocusChanged: if (activeFocus) home.ensureVisible(blankMap)
+                            onClicked: home.createTemplate("blank")
+                            background: Rectangle { radius: 7; color: blankMap.activeFocus || blankMap.hovered ? "#98d5bd" : "#83ceb4"; border.width: blankMap.activeFocus ? 2 : 0; border.color: home.ink }
+                            contentItem: Text { text: blankMap.text; color: "#142a23"; font.pixelSize: 12; font.weight: Font.DemiBold; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                            padding: 11
                         }
-                        contentItem: Item {
-                            Rectangle {
-                                anchors.fill: parent; anchors.margins: 12; anchors.bottomMargin: 64
-                                radius: 6; color: home.host.color; clip: true
-                                Image {
-                                    id: snapshot; objectName: "welcomeThumbnail" + card.index
-                                    anchors.fill: parent
-                                    source: card.map && card.map.available ? card.map.thumbnail : ""
-                                    sourceSize: Qt.size(900,550); fillMode: Image.PreserveAspectFit
-                                    asynchronous: true; cache: true
-                                    opacity: status === Image.Ready ? 1 : 0
-                                    Behavior on opacity { NumberAnimation { duration: 180 } }
-                                }
-                                Label {
-                                    anchors.centerIn: parent; color: home.muted; font.pixelSize: card.map ? 12 : 26
-                                    visible: snapshot.status !== Image.Ready
-                                    text: !card.map ? "+" : !card.map.available ? "File unavailable" : snapshot.status === Image.Error ? "Preview unavailable" : "Rendering preview…"
-                                }
-                            }
-                            Column {
-                                anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
-                                anchors.margins: 17; spacing: 5
-                                Label { width: parent.width; text: card.map ? card.map.name : "Room for a new idea"; textFormat: Text.PlainText; elide: Text.ElideRight; color: card.map ? home.ink : home.muted; font.pixelSize: 14; font.weight: Font.Medium }
-                                Label { width: parent.width; text: card.map ? (card.map.available ? "Modified " + card.map.modified : "Use Open map to locate this file") : "Create a mindmap"; color: home.muted; font.pixelSize: 11; elide: Text.ElideRight }
+                        Button {
+                            id: clientTemplate; objectName: "welcomeTemplateClient"; text: "Client planner"
+                            Layout.fillWidth: true; focusPolicy: Qt.StrongFocus; Accessible.name: "Create a client planner map with work hours and meeting agendas"
+                            Keys.onPressed: function(event) { home.navigate(event, clientTemplate, "new") }
+                            onActiveFocusChanged: if (activeFocus) home.ensureVisible(clientTemplate)
+                            onClicked: home.createTemplate("client-planner")
+                            background: Rectangle { radius: 7; color: clientTemplate.hovered ? "#263a45" : "transparent"; border.color: clientTemplate.activeFocus ? home.ink : home.line }
+                            contentItem: Text { text: clientTemplate.text; color: home.ink; font.pixelSize: 12; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                            padding: 11
+                        }
+                        Button {
+                            id: meetingTemplate; objectName: "welcomeTemplateMeeting"; text: "Meeting agenda"
+                            Layout.fillWidth: true; focusPolicy: Qt.StrongFocus; Accessible.name: "Create a meeting agenda map"
+                            Keys.onPressed: function(event) { home.navigate(event, meetingTemplate, "new") }
+                            onActiveFocusChanged: if (activeFocus) home.ensureVisible(meetingTemplate)
+                            onClicked: home.createTemplate("meeting-agenda")
+                            background: Rectangle { radius: 7; color: meetingTemplate.hovered ? "#263a45" : "transparent"; border.color: meetingTemplate.activeFocus ? home.ink : home.line }
+                            contentItem: Text { text: meetingTemplate.text; color: home.ink; font.pixelSize: 12; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                            padding: 11
+                        }
+                    }
+                }
+
+                Rectangle {
+                    id: localSection; objectName: "welcomeSectionLocalFiles"
+                    Layout.row: home.columns === 1 ? 1 : 0
+                    Layout.column: home.columns === 3 ? 1 : (home.columns === 2 ? 1 : 0)
+                    Layout.fillWidth: true
+                    Layout.alignment: Qt.AlignTop
+                    color: home.surface; radius: 10; border.color: home.line
+                    implicitHeight: localContent.implicitHeight + 28
+                    ColumnLayout {
+                        id: localContent; anchors.fill: parent; anchors.margins: 14; spacing: 7
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Label { text: "Local files"; color: home.ink; font.pixelSize: 16; font.weight: Font.DemiBold }
+                            Item { Layout.fillWidth: true }
+                            Button {
+                                id: openFile; objectName: "welcomeOpenFile"; text: "Open file"
+                                Accessible.name: "Open a local map file"; focusPolicy: Qt.StrongFocus
+                                Keys.onPressed: function(event) { home.navigate(event, openFile, "local") }
+                                onClicked: home.openDocument()
+                                background: Rectangle { radius: 5; color: openFile.activeFocus || openFile.hovered ? "#263a45" : "transparent"; border.color: openFile.activeFocus ? home.ink : home.line }
+                                contentItem: Text { text: openFile.text; color: home.ink; font.pixelSize: 10; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                                padding: 7
                             }
                         }
-                        ToolTip.visible: hovered && map !== null
-                        ToolTip.delay: 700; ToolTip.text: map ? map.path : ""
+                        Label { text: home.maps.length ? "Most recently modified" : "Open a file to begin your local collection."; color: home.muted; font.pixelSize: 11; wrapMode: Text.Wrap; Layout.fillWidth: true }
+                        Repeater {
+                            id: localRows
+                            model: home.maps.length
+                            delegate: Button {
+                                id: localRow
+                                required property int index
+                                readonly property var map: index < home.maps.length ? home.maps[index] : null
+                                objectName: "welcomeLocalMap" + index
+                                Layout.fillWidth: true; focusPolicy: Qt.StrongFocus; hoverEnabled: true
+                                Accessible.name: map ? "Open " + map.name + (map.available ? ", modified " + map.modified : ", file unavailable, choose Open file to locate") : "Local map"
+                                Keys.onPressed: function(event) { home.navigate(event, localRow, "local") }
+                                onActiveFocusChanged: if (activeFocus) home.ensureVisible(localRow)
+                                onClicked: if (map.available) home.openMap(map.path); else home.locateMissing(map.name)
+                                background: Rectangle { radius: 6; color: localRow.activeFocus || localRow.hovered ? "#263a45" : "transparent"; border.color: localRow.activeFocus ? home.ink : "transparent" }
+                                contentItem: RowLayout {
+                                    spacing: 10
+                                    ColumnLayout {
+                                        Layout.fillWidth: true; spacing: 2
+                                        Label { Layout.fillWidth: true; text: localRow.map.name; textFormat: Text.PlainText; color: localRow.map.available ? home.ink : home.muted; font.pixelSize: 12; elide: Text.ElideRight }
+                                        Label { Layout.fillWidth: true; text: localRow.map.available ? "Modified " + localRow.map.modified : "Unavailable · choose Open file to locate"; color: home.muted; font.pixelSize: 10; elide: Text.ElideRight }
+                                    }
+                                    Label { text: "›"; color: home.muted; font.pixelSize: 19 }
+                                }
+                                padding: 7
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    id: sharedSection; objectName: "welcomeSectionSharedMaps"
+                    Layout.row: home.columns === 3 ? 0 : (home.columns === 2 ? 1 : 2)
+                    Layout.column: home.columns === 3 ? 2 : 0
+                    Layout.columnSpan: home.columns === 2 ? 2 : 1
+                    Layout.fillWidth: true
+                    Layout.alignment: Qt.AlignTop
+                    color: home.surface; radius: 10; border.color: home.line
+                    implicitHeight: sharedContent.implicitHeight + 28
+                    ColumnLayout {
+                        id: sharedContent; anchors.fill: parent; anchors.margins: 14; spacing: 7
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Label { text: "Shared maps"; color: home.ink; font.pixelSize: 16; font.weight: Font.DemiBold }
+                            Item { Layout.fillWidth: true }
+                            Label { text: home.sharedMaps.length ? "Recently opened" : ""; color: home.muted; font.pixelSize: 10 }
+                        }
+                        Label {
+                            objectName: "welcomeSharedSignedOut"
+                            visible: !home.host.sharingCoordinator || (!home.host.sharingCoordinator.signedIn && !home.host.sharingCoordinator.reconnecting)
+                            text: "Sign in to reopen maps shared with your account."
+                            color: home.muted; wrapMode: Text.Wrap; Layout.fillWidth: true
+                        }
+                        Label {
+                            objectName: "welcomeSharedConnecting"
+                            visible: home.host.sharingCoordinator && home.host.sharingCoordinator.reconnecting
+                            text: "Reconnecting… Saved shared maps will appear when you’re online."
+                            color: home.muted; wrapMode: Text.Wrap; Layout.fillWidth: true
+                        }
+                        Label {
+                            objectName: "welcomeSharedEmpty"
+                            visible: home.host.sharingCoordinator && home.host.sharingCoordinator.signedIn && !home.sharedMaps.length
+                            text: "Maps you open from Shared with me will be remembered here."
+                            color: home.muted; wrapMode: Text.Wrap; Layout.fillWidth: true
+                        }
+                        Repeater {
+                            id: sharedRows
+                            model: home.sharedMaps.length
+                            delegate: Button {
+                                id: sharedRow
+                                required property int index
+                                readonly property var map: home.sharedMaps[index]
+                                objectName: "welcomeSharedMap" + index
+                                Layout.fillWidth: true; focusPolicy: Qt.StrongFocus; hoverEnabled: true
+                                enabled: !home.host.sharingCoordinator || !home.host.sharingCoordinator.reconnecting
+                                Accessible.name: "Open shared map " + map.name + (map.owner ? ", shared by " + map.owner : "")
+                                Keys.onPressed: function(event) { home.navigate(event, sharedRow, "shared") }
+                                onActiveFocusChanged: if (activeFocus) home.ensureVisible(sharedRow)
+                                onClicked: home.openShared(map)
+                                background: Rectangle { radius: 6; color: sharedRow.activeFocus || sharedRow.hovered ? "#263a45" : "transparent"; border.color: sharedRow.activeFocus ? home.ink : "transparent" }
+                                contentItem: RowLayout {
+                                    spacing: 10
+                                    ColumnLayout {
+                                        Layout.fillWidth: true; spacing: 2
+                                        Label { Layout.fillWidth: true; text: sharedRow.map.name; textFormat: Text.PlainText; color: home.ink; font.pixelSize: 12; elide: Text.ElideRight }
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: (sharedRow.map.owner ? "From " + sharedRow.map.owner : "Shared map") + (sharedRow.map.role ? " · " + sharedRow.map.role : "") + " · " + new Date(sharedRow.map.lastOpenedUtc).toLocaleDateString()
+                                            color: home.muted; font.pixelSize: 10; elide: Text.ElideRight
+                                        }
+                                    }
+                                    Label { text: "Open ›"; color: home.muted; font.pixelSize: 10 }
+                                }
+                                padding: 7
+                            }
+                        }
+                        Button {
+                            id: signInShared; objectName: "welcomeSharedSignIn"; text: "Sign in to sharing"
+                            visible: !home.host.sharingCoordinator || !home.host.sharingCoordinator.signedIn
+                            Accessible.name: "Open sharing sign-in"; focusPolicy: Qt.StrongFocus
+                            Keys.onPressed: function(event) { home.navigate(event, signInShared, "shared") }
+                            onClicked: home.host.openShareDialog()
+                            background: Rectangle { radius: 6; color: signInShared.hovered || signInShared.activeFocus ? "#263a45" : "transparent"; border.color: signInShared.activeFocus ? home.ink : home.line }
+                            contentItem: Text { text: signInShared.text; color: home.ink; font.pixelSize: 11; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                            padding: 9
+                        }
                     }
                 }
             }
-            Label { Layout.fillWidth: true; text: "Arrow keys to explore · Enter to open · Tab for actions"; color: home.muted; font.pixelSize: 11; wrapMode: Text.Wrap }
-            Item { Layout.preferredHeight: 24 }
+            Label { text: "Tab to move between actions · Arrow keys within a section · Enter to open · Escape for a blank map"; color: home.muted; font.pixelSize: 10; wrapMode: Text.Wrap; Layout.fillWidth: true }
+            Item { Layout.preferredHeight: 10 }
         }
     }
 }

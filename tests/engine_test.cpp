@@ -27,6 +27,50 @@ public slots:
 class EngineTest : public QObject {
     Q_OBJECT
   private slots:
+    void welcomeTemplatesCreateEditableExpectedGraphs() {
+        Engine client(nullptr, Engine::InitialContent::Blank);
+        QSignalSpy clientChanged(&client, &Engine::changed);
+        QVERIFY(client.loadWelcomeTemplate(QStringLiteral("client-planner")));
+        QCOMPARE(client.nodes().value(1).text, QStringLiteral("Client planner"));
+        QVERIFY(client.nodeCount() >= 10);
+        QVERIFY(client.nodeCount() <= 20);
+        QStringList clientLabels;
+        for (auto it = client.nodes().cbegin(); it != client.nodes().cend(); ++it) {
+            QVERIFY(client.visibleIds().contains(it.key()));
+            clientLabels.append(it->text);
+        }
+        for (const auto &label : {QStringLiteral("Client"), QStringLiteral("Work hours"),
+                                  QStringLiteral("Meeting agendas"), QStringLiteral("Follow-ups"),
+                                  QStringLiteral("Upcoming meetings"), QStringLiteral("Agenda items"),
+                                  QStringLiteral("Decisions")})
+            QVERIFY2(clientLabels.contains(label), qPrintable(label));
+        QVERIFY(clientChanged.count() > 0);
+        QVERIFY(client.setText(1, QStringLiteral("Editable client planner")));
+        QVERIFY(client.edited());
+
+        Engine meeting(nullptr, Engine::InitialContent::Blank);
+        QVERIFY(meeting.loadWelcomeTemplate(QStringLiteral("meeting-agenda")));
+        QCOMPARE(meeting.nodes().value(1).text, QStringLiteral("Meeting agenda"));
+        QStringList meetingLabels;
+        for (auto it = meeting.nodes().cbegin(); it != meeting.nodes().cend(); ++it) {
+            QVERIFY(meeting.visibleIds().contains(it.key()));
+            meetingLabels.append(it->text);
+        }
+        for (const auto &label : {QStringLiteral("Purpose"), QStringLiteral("Attendees"),
+                                  QStringLiteral("Agenda items"), QStringLiteral("Decisions"),
+                                  QStringLiteral("Action items")})
+            QVERIFY2(meetingLabels.contains(label), qPrintable(label));
+    }
+    void welcomeTemplateRejectsUnsupportedAndNonblankDocuments() {
+        Engine engine(nullptr, Engine::InitialContent::Blank);
+        const QByteArray before = engine.documentBytes();
+        QVERIFY(!engine.loadWelcomeTemplate(QStringLiteral("unknown")));
+        QCOMPARE(engine.documentBytes(), before);
+        engine.addChild();
+        const QByteArray edited = engine.documentBytes();
+        QVERIFY(!engine.loadWelcomeTemplate(QStringLiteral("meeting-agenda")));
+        QCOMPARE(engine.documentBytes(), edited);
+    }
     void remoteApplyPreservesSelectionDirtyStateAndLocalUndo() {
         Engine engine(nullptr, Engine::InitialContent::Blank); engine.addChild();
         const int child=engine.selectedId(); const QString previous=engine.selectedText();

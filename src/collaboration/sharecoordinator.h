@@ -30,6 +30,7 @@ class ShareCoordinator : public QObject {
     Q_PROPERTY(QVariantList presence READ presence NOTIFY presenceChanged)
     Q_PROPERTY(QString mapId READ mapId NOTIFY mapChanged)
     Q_PROPERTY(QVariantList sharedMaps READ sharedMaps NOTIFY sharedMapsChanged)
+    Q_PROPERTY(QVariantList recentSharedMaps READ recentSharedMaps NOTIFY recentSharedMapsChanged)
     Q_PROPERTY(QVariantList unreadSharedMaps READ unreadSharedMaps NOTIFY unreadSharedMapsChanged)
 public:
     explicit ShareCoordinator(Engine *engine, QObject *parent = nullptr);
@@ -49,6 +50,7 @@ public:
     QVariantList presence() const;
     QString mapId() const;
     QVariantList sharedMaps() const;
+    QVariantList recentSharedMaps() const;
     QVariantList unreadSharedMaps() const;
 
     Q_INVOKABLE void chooseServer(const QString &url);
@@ -81,6 +83,8 @@ signals:
     void presenceChanged();
     void mapChanged();
     void sharedMapsChanged();
+    void recentSharedMapsChanged();
+    void sharedMapOpened(const QString &mapId, const QString &title);
     void unreadSharedMapsChanged();
 
 private:
@@ -104,6 +108,9 @@ private:
     void handleMapsReady();
     void handleSharedMapEvent(const QJsonObject &event);
     QString notificationSettingsKey() const;
+    QString recentSharedMapsAccountName() const;
+    QString recentSharedMapsSettingsKey() const;
+    void recordRecentSharedMap(const QString &mapId);
     void loadNotificationState();
     void saveNotificationState();
     void markSharedMapRead(const QString &mapId);
@@ -114,7 +121,7 @@ private:
     void handlePresence(const QVariantList &accounts);
     void handleTransportConnected();
     void handleRejected(const QString &code);
-    void applyRemote(const QByteArray &state, quint64 seq, quint64 nextCounter);
+    bool applyRemote(const QByteArray &state, quint64 seq, quint64 nextCounter);
     void drainOutbox();
     void submitPayload(quint64 counter, const QString &hash, const QByteArray &changes);
     void adoptAttachedMap();

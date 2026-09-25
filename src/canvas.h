@@ -30,6 +30,7 @@ class MindCanvas : public QQuickItem {
     Q_PROPERTY(QString dateHoverText READ dateHoverText NOTIFY interactionChanged)
     Q_PROPERTY(QPointF dateHoverPosition READ dateHoverPosition NOTIFY interactionChanged)
     Q_PROPERTY(QString interactionHint READ interactionHint NOTIFY interactionChanged)
+    Q_PROPERTY(QVariantList codingSessionIndicators READ codingSessionIndicators NOTIFY viewChanged)
   public:
     QRectF imageSelectionRect() const;
     QRectF imageDropRect() const;
@@ -74,6 +75,7 @@ class MindCanvas : public QQuickItem {
     Q_INVOKABLE void normalizeEditorSize(QObject *editor);
     Q_INVOKABLE void formatText(QObject *editor, QString command);
     Q_INVOKABLE QVariantMap appearanceForNode(int id) const;
+    QVariantList codingSessionIndicators() const;
     Q_INVOKABLE void fit();
     Q_INVOKABLE void initializeView() { emit viewInitializing(); fit(); emit viewInitialized(); }
     bool restoreView(double zoom, QPointF center);
@@ -224,6 +226,7 @@ class MindCanvas : public QQuickItem {
     QElapsedTimer m_wheelClock;
     bool m_wheelPanning = false;
     QHash<int, QRectF> m_previous, m_target, m_manualPreview;
+    QHash<int, int> m_entryDelayMs;
     QHash<int, qreal> m_previousTasks, m_targetTasks;
     bool m_animating = false;
     int m_hovered = -1, m_pressedId = -1, m_dropParent = -1, m_before = -1, m_editingId = -1;

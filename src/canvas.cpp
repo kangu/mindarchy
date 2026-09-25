@@ -192,10 +192,11 @@ MindCanvas::MindCanvas(QQuickItem *p) : QQuickItem(p) {
     m_metricsTimer.start();
     m_animationTimer.setInterval(16);
     connect(&m_animationTimer, &QTimer::timeout, this, [this] {
-        if (m_animationClock.elapsed() >= 180) {
+        if (m_animationClock.elapsed() >= 300) {
             m_animating = false;
             m_animationTimer.stop();
             m_previous = m_target;
+            m_entryDelayMs.clear();
         }
         refresh();
     });
@@ -228,7 +229,8 @@ QRectF MindCanvas::displayRect(int id) const {
     if(m_dragging && m_manualPreview.contains(id)) return m_manualPreview.value(id);
     QRectF r = m_target.value(id, m_engine ? m_engine->nodes().value(id).rect : QRectF());
     if (m_animating && m_previous.contains(id)) {
-        double t = std::clamp(m_animationClock.elapsed() / 180., 0., 1.);
+        const int delay = m_entryDelayMs.value(id, 0);
+        double t = std::clamp((m_animationClock.elapsed() - delay) / 180., 0., 1.);
         t = 1 - std::pow(1 - t, 3);
         QRectF a = m_previous.value(id);
         r = QRectF(a.topLeft() + (r.topLeft() - a.topLeft()) * t,
@@ -259,6 +261,7 @@ void MindCanvas::documentChanged() {
     QHash<int, QRectF> next;
     QHash<int, qreal> nextTasks;
     bool moved = false;
+    QSet<int> incoming;
     for (int id : m_engine->visibleIds()) {
         QRectF r = m_engine->nodes().value(id).rect;
         next.insert(id, r);
@@ -267,8 +270,9 @@ void MindCanvas::documentChanged() {
         if (m_targetTasks.contains(id) && m_targetTasks.value(id) != task) moved = true;
         if (m_target.contains(id) && m_target.value(id) != r)
             moved = true;
+        if (!m_target.contains(id)) incoming.insert(id);
     }
-    if (moved && next.size() < 1500 && !m_dragging) {
+    if ((moved || !incoming.isEmpty()) && next.size() < 1500 && !m_dragging) {
         QHash<int, QRectF> current;
         for (int id : m_target.keys())
             current.insert(id, displayRect(id));
@@ -276,12 +280,26 @@ void MindCanvas::documentChanged() {
         for (int id : m_targetTasks.keys()) currentTasks.insert(id, taskProgress(id));
         m_previousTasks = currentTasks;
         m_previous = current;
+        m_entryDelayMs.clear();
+        int firstDepth = std::numeric_limits<int>::max();
+        for (int id : incoming) firstDepth = std::min(firstDepth, m_engine->nodes().value(id).depth);
+        for (int id : incoming) {
+            const auto node = m_engine->nodes().value(id);
+            const QRectF parentRect = current.value(node.parent, m_engine->nodes().value(node.parent).rect);
+            QRectF start(QPointF(), QSizeF(1, 1));
+            start.moveCenter(parentRect.center());
+            m_previous.insert(id, start);
+            m_previousTasks.insert(id, 0);
+            // Reveal ancestors first, then let the new branch grow outward.
+            m_entryDelayMs.insert(id, std::clamp((node.depth - firstDepth) * 32, 0, 120));
+        }
         m_animating = true;
         m_animationClock.restart();
         m_animationTimer.start();
-    } else if (moved || next.size() >= 1500) {
+    } else if (moved || !incoming.isEmpty() || next.size() >= 1500) {
         m_animating = false;
         m_animationTimer.stop();
+        m_entryDelayMs.clear();
     }
     m_target = next;
     m_targetTasks = nextTasks;
@@ -298,6 +316,30 @@ QVariantMap MindCanvas::appearanceForNode(int id) const {
     const auto a=m_engine->appearance(id);
     return {{"fill",a.fill.alpha() ? a.fill : m_engine->canvasColor()},
             {"text",a.text},{"border",a.border},{"fontSize",a.fontSize}};
+}
+QVariantList MindCanvas::codingSessionIndicators() const {
+    QVariantList indicators;
+    if (!m_engine) return indicators;
+    for (const int rootId : m_engine->codingSessionVisualRoots()) {
+        if (!m_target.contains(rootId) || !focusIncludes(rootId)) continue;
+        const QRectF world = displayRect(rootId);
+        const QPointF topLeft = mapFromWorld(world.topLeft());
+        const QSizeF screenSize = world.size() * m_zoom;
+        const QRectF screenRect(topLeft, screenSize);
+        if (!screenRect.adjusted(-24, -24, 24, 24).intersects(QRectF(0, 0, width(), height()))) continue;
+        const auto state = m_engine->codingSessionVisualState(rootId);
+        if (state == Engine::CodingSessionVisualState::None) continue;
+        const QPointF spinner = mapFromWorld({world.right() + 13. / m_zoom, world.center().y()});
+        indicators.append(QVariantMap{
+            {QStringLiteral("rootId"), rootId},
+            {QStringLiteral("state"), state == Engine::CodingSessionVisualState::Running
+                ? QStringLiteral("running") : QStringLiteral("completed")},
+            {QStringLiteral("x"), topLeft.x()}, {QStringLiteral("y"), topLeft.y()},
+            {QStringLiteral("width"), screenSize.width()}, {QStringLiteral("height"), screenSize.height()},
+            {QStringLiteral("spinnerX"), spinner.x() - 8}, {QStringLiteral("spinnerY"), spinner.y() - 8}
+        });
+    }
+    return indicators;
 }
 void MindCanvas::refresh() {
     ++m_geometryRevision;

@@ -80,7 +80,7 @@ def main():
              f'-DCMAKE_PREFIX_PATH={args.qt}', f'-DMINDMAP_VERSION={args.version}',
              f'-DCMAKE_OSX_ARCHITECTURES={";".join(architectures)}', f'-DCMAKE_OSX_DEPLOYMENT_TARGET={args.min_macos}'])
         test_targets = ['mindarchy-tests'] if args.full_tests else ['mindarchy-tests-fast', 'ui_test']
-        run(['cmake', '--build', build, '--target', 'mindarchy', *test_targets, '--parallel', '4'])
+        run(['cmake', '--build', build, '--target', 'mindarchy', 'mindarchy-handoff', *test_targets, '--parallel', '4'])
         if args.full_tests:
             run(['ctest', '--test-dir', build, '--output-on-failure', '--no-tests=error', '-LE', '^native$'])
             run(['ctest', '--test-dir', build, '--output-on-failure', '--no-tests=error', '-L', '^native$'])
@@ -92,8 +92,11 @@ def main():
             bundle = root / 'Applications/Mindarchy.app'
             bundle.parent.mkdir(parents=True)
             run(['/usr/bin/ditto', build / 'mindarchy.app', bundle])
+            if not (bundle / 'Contents/MacOS/mindarchy-handoff').is_file():
+                raise RuntimeError('The bundled mindarchy-handoff sender was not built.')
             run(['/usr/bin/xattr', '-cr', bundle])
             deploy = [deployqt, bundle, f'-qmldir={PROJECT / "qml"}', '-always-overwrite', '-appstore-compliant', '-verbose=2']
+            deploy.append(f'-executable={bundle / "Contents/MacOS/mindarchy-handoff"}')
             preview = bundle / 'Contents/PlugIns/OMMPreview.appex'
             preview_executable = preview / 'Contents/MacOS/OMMPreview'
             offscreen = bundle / 'Contents/PlugIns/platforms/libqoffscreen.dylib'

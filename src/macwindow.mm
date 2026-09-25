@@ -336,6 +336,9 @@ void installMacWindowMenu(QWindow *window, std::function<QVariantList()> list,
 @end
 
 @interface OMMHelpTarget : NSObject <NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate> {
+@public
+    std::function<void()> handoffSettings;
+@private
     NSWindow *aboutWindow;
     NSWindow *shortcutsWindow;
     NSArray *rows;
@@ -344,6 +347,7 @@ void installMacWindowMenu(QWindow *window, std::function<QVariantList()> list,
 }
 - (void)showAbout:(id)sender;
 - (void)showShortcuts:(id)sender;
+- (void)showHandoffSettings:(id)sender;
 @end
 @implementation OMMHelpTarget
 - (void)showAbout:(id)sender {
@@ -390,6 +394,9 @@ void installMacWindowMenu(QWindow *window, std::function<QVariantList()> list,
     }
     [aboutWindow makeKeyAndOrderFront:nil];
     [NSApp activateIgnoringOtherApps:YES];
+}
+- (void)showHandoffSettings:(id)sender {
+    if (handoffSettings) handoffSettings();
 }
 - (NSString *)searchableText:(NSString *)text {
     NSString *result=text.lowercaseString;
@@ -555,19 +562,28 @@ void installMacWindowMenu(QWindow *window, std::function<QVariantList()> list,
 }
 @end
 
-void installMacHelpMenu(QWindow *owner) {
+void installMacHelpMenu(QWindow *owner, std::function<void()> showHandoffSettings) {
     NSMenu *menu=[[[NSMenu alloc] initWithTitle:@"Help"] autorelease];
     NSMenuItem *root=[[[NSMenuItem alloc] initWithTitle:@"Help" action:nil keyEquivalent:@""] autorelease];
     OMMHelpTarget *target=[[OMMHelpTarget alloc] init];
+    target->handoffSettings=std::move(showHandoffSettings);
     NSMenuItem *about=[[[NSMenuItem alloc] initWithTitle:@"About Mindarchy" action:@selector(showAbout:) keyEquivalent:@""] autorelease];
     about.target=target; [menu addItem:about]; [menu addItem:NSMenuItem.separatorItem];
     NSMenuItem *item=[[[NSMenuItem alloc] initWithTitle:@"Keyboard Shortcuts…" action:@selector(showShortcuts:) keyEquivalent:@""] autorelease];
     item.target=target; [menu addItem:item]; root.submenu=menu;
+    if (target->handoffSettings) {
+        NSMenuItem *handoff=[[[NSMenuItem alloc] initWithTitle:@"Coding Agent Handoff…" action:@selector(showHandoffSettings:) keyEquivalent:@""] autorelease];
+        handoff.target=target; [menu addItem:NSMenuItem.separatorItem]; [menu addItem:handoff];
+    }
     [NSApp.mainMenu addItem:root]; NSApp.helpMenu=menu;
     QObject::connect(owner,&QObject::destroyed,[target,root,menu] {
         if(NSApp.helpMenu==menu) NSApp.helpMenu=nil;
         [NSApp.mainMenu removeItem:root]; [target release];
     });
+}
+
+void installMacHelpMenu(QWindow *owner) {
+    installMacHelpMenu(owner, {});
 }
 
 @interface OMMFileMenuTarget : NSObject <NSMenuDelegate> {
