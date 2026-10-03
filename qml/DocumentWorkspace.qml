@@ -40,13 +40,22 @@ FocusScope {
     property double documentTabId: 0
     readonly property bool canMergeWindows: hostWindow.canMergeWindows
     readonly property bool outlineVisible: hostWindow.outlineVisible && width >= 545
-    readonly property bool inspectorVisible: hostWindow.inspectorVisible && width >= 595 + (hostWindow.outlineVisible ? 225 : 0)
+    readonly property bool inspectorVisible: hostWindow.inspectorVisible
     readonly property bool modalInteraction: shareDialog.visible || closeDialog.visible || dateDialog.visible || nodeTemplateDialog.visible || openDialog.visible || saveDialog.visible || imageDialog.visible || quitPending
     readonly property bool modalTabBlocked: modalInteraction
     function commitForTabSwitch() { return !modalInteraction && commitEditor("") }
     function focusDocument() { canvas.forceActiveFocus() }
     function openShareDialog() { if (commitEditor("")) shareDialog.open() }
-    function startWelcomeMap() { canvas.fit(); canvas.beginEdit(1) }
+    function startWelcomeMap() {
+        // The workspace may just have been unhidden from Welcome. Wait one
+        // layout turn so fit and root centering use its final canvas size.
+        Qt.callLater(function() {
+            if (canvas.width < 10 || canvas.height < 10) return
+            canvas.fit()
+            canvas.centerOnNode(1)
+            canvas.beginEdit(1)
+        })
+    }
     signal closeApproved()
     signal closeCancelled()
     property string exportStatus: ""
@@ -573,6 +582,12 @@ FocusScope {
                                     text: "Export as PNG…"; icon.source: "qrc:/qml/icons/image-down.svg"; icon.color: window.ink
                                     onTriggered: { fileMenu.close(); if (window.commitEditor("")) imageDialog.open() }
                                 }
+                                MenuSeparator {}
+                                MenuItem {
+                                    id: fileQuit; objectName: "quitMindarchyButton"
+                                    text: "Quit Mindarchy"; icon.source: "qrc:/qml/icons/log-out.svg"; icon.color: window.ink
+                                    onTriggered: { fileMenu.close(); window.requestClose(true, false) }
+                                }
                             }
                         }
                         ToolbarButton {
@@ -868,6 +883,57 @@ FocusScope {
                             }
                         }
                     }
+                    Button {
+                        id: splitSentenceAction
+                        objectName: "splitNodeIntoSentences"
+                        text: qsTr("Split into sentences · Ctrl/Cmd+Shift+J")
+                        property color controlFill: canvas.creationHandleFill
+                        property color controlInk: controller.canvasColor
+                        property bool actionAvailable: canvas.selectedNodeActionRect.width > 0 &&
+                            controller.selection.length === 1 && controller.selectedSentenceCount > 1 && !canvas.editing
+                        implicitWidth: 24; implicitHeight: 24
+                        padding: 4
+                        focusPolicy: Qt.NoFocus
+                        hoverEnabled: true
+                        Accessible.name: text
+                        ToolTip.visible: hovered
+                        ToolTip.delay: hovered ? 500 : 0
+                        ToolTip.text: text
+                        background: Rectangle {
+                            objectName: "splitSentenceActionBackground"
+                            radius: width / 2
+                            color: splitSentenceAction.controlFill
+                        }
+                        icon.source: "qrc:/qml/icons/split-text.svg"
+                        icon.color: controlInk
+                        icon.width: 14; icon.height: 14
+                        display: AbstractButton.IconOnly
+                        visible: actionAvailable || opacity > 0
+                        enabled: actionAvailable
+                        opacity: actionAvailable ? 1 : 0
+                        property real lastActionX: 8
+                        property real lastActionY: 8
+                        x: {
+                            if (!actionAvailable) return lastActionX
+                            var rect = canvas.selectedNodeActionRect
+                            return Math.max(8, Math.min(canvas.width - width - 8, rect.right + 8))
+                        }
+                        y: {
+                            if (!actionAvailable) return lastActionY
+                            var rect = canvas.selectedNodeActionRect
+                            return Math.max(8, Math.min(canvas.height - height - 8, rect.top - 8))
+                        }
+                        onXChanged: if (actionAvailable) lastActionX = x
+                        onYChanged: if (actionAvailable) lastActionY = y
+                        Behavior on opacity { NumberAnimation { duration: 110; easing.type: Easing.OutCubic } }
+                        onClicked: {
+                            if (window.commitEditor("")) {
+                                controller.splitSelectedIntoSentences()
+                                canvas.forceActiveFocus()
+                            }
+                        }
+                        z: 12
+                    }
                     onImageMenuRequested: function(id,x,y) { nodeImageTools.showMenu(id,x,y) }
                     onImagePreviewRequested: function(id) { nodeImageTools.preview(id) }
                     onCommitRequested: window.commitEditor("")
@@ -897,7 +963,7 @@ FocusScope {
                         x: Math.max(0,Math.min(canvas.width-width,canvas.dateHoverPosition.x+12))
                         y: Math.max(0,Math.min(canvas.height-height,canvas.dateHoverPosition.y+16))
                     }
-                    onEditRequested: function(id, text) { editor.text = text; editor.initialText = editor.text; editor.forceActiveFocus(); editor.selectAll() }
+                    onEditRequested: function(id, text) { editor.text = text; editor.initialText = editor.text; canvas.attachEditorPaste(editor); editor.forceActiveFocus(); editor.selectAll() }
                     onReplaceEditingText: function(text) { editor.text = text; editor.cursorPosition = editor.length }
                     onExportFinished: function(path, success) { window.exportStatus = success ? "PNG exported" : "PNG export failed"; exportTimer.restart() }
                     Item {
@@ -935,8 +1001,12 @@ FocusScope {
                                 width: parent.width; elide: Text.ElideRight
                             }
                             selectByMouse: true; persistentSelection: true
+                            Keys.onShortcutOverride: function(event) {
+                                if (event.matches(StandardKey.Paste)) event.accepted = true
+                            }
                             Keys.onPressed: function(event) {
                                 if (inputMethodComposing) return
+                                if (event.matches(StandardKey.Paste)) { canvas.pasteEditorText(editor); event.accepted = true; return }
                                 if ((event.modifiers & (Qt.ControlModifier | Qt.MetaModifier)) && [Qt.Key_B, Qt.Key_I, Qt.Key_U].indexOf(event.key) >= 0) {
                                     canvas.formatText(editor, event.key === Qt.Key_B ? "bold" : event.key === Qt.Key_I ? "italic" : "underline")
                                     event.accepted = true

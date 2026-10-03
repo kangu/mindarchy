@@ -10,9 +10,13 @@ New-Item -ItemType Directory -Force $Destination | Out-Null
 $downloads = Join-Path $env:TEMP 'Mindarchy-Qt-6.11.2'
 New-Item -ItemType Directory -Force $downloads | Out-Null
 foreach ($package in $metadata.Updates.PackageUpdate) {
-    if ($package.Name -notin @('qt.qt6.6112.win64_msvc2022_64','qt.qt6.6112.addons.qtshadertools.win64_msvc2022_64')) { continue }
+    if ($package.Name -notin @(
+        'qt.qt6.6112.win64_msvc2022_64',
+        'qt.qt6.6112.addons.qtshadertools.win64_msvc2022_64',
+        'qt.qt6.6112.addons.qtwebsockets.win64_msvc2022_64'
+    )) { continue }
     foreach ($archive in ($package.DownloadableArchives -split ', ')) {
-        if ($archive -notmatch '^(qtbase-|qtdeclarative-|qtsvg-|qttools-|qtshadertools-|d3dcompiler_|opengl32sw-)') { continue }
+        if ($archive -notmatch '^(qtbase-|qtdeclarative-|qtsvg-|qttools-|qtshadertools-|qtwebsockets-|d3dcompiler_|opengl32sw-)') { continue }
         $url = $base + $package.Name + '/' + $package.Version + $archive
         $file = Join-Path $downloads $archive
         $checksum = (Invoke-WebRequest ($url + '.sha1') -UseBasicParsing).Content
@@ -24,7 +28,12 @@ foreach ($package in $metadata.Updates.PackageUpdate) {
         if ($LASTEXITCODE -ne 0) { throw "Cannot extract $archive with Windows tar" }
     }
 }
-foreach ($required in @('bin\qmake.exe', 'bin\windeployqt.exe', 'lib\cmake\Qt6\Qt6Config.cmake')) {
+foreach ($required in @(
+    'bin\qmake.exe',
+    'bin\windeployqt.exe',
+    'lib\cmake\Qt6\Qt6Config.cmake',
+    'lib\cmake\Qt6WebSockets\Qt6WebSocketsConfig.cmake'
+)) {
     if (!(Test-Path (Join-Path $Destination $required))) { throw "Incomplete Qt SDK: $required is missing" }
 }
 '[Paths]' + "`r`n" + 'Prefix=..' | Set-Content (Join-Path $Destination 'bin\qt.conf')

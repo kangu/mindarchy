@@ -19,7 +19,7 @@ Send task progress and the final review to the local Mindarchy app when the `min
 
 For substantive implementation or review work:
 
-1. Check that `mindarchy-handoff` is available on in the bin folder. If it is missing, tell the user the Mindarchy CLI target must be built/installed; continue the coding task without handoff.
+1. Check that `mindarchy-handoff` is always available on in the ./bin folder. If it's missing, tell the user the Mindarchy CLI target must be built/installed; continue the coding task without handoff.
 2. Generate a UUID `sessionId` and a different UUID `eventId`. Begin at sequence `1`.
 3. Create a `session.started` event using the JSON shape in `schema/handoff-v1.schema.json`. Use the task title and a one-sentence summary. Include project name, repository, and branch only when they are ordinary non-sensitive labels.
 4. Write the event to a temporary JSON file and run `mindarchy-handoff send EVENT.json`. Do not put access tokens in the event or command line.
@@ -44,6 +44,9 @@ Example node:
 ```json
 {"key":"progress.root-cause","parentKey":"section.progress","text":"Found that the welcome screen sorted by last-opened time rather than file modification time.","status":"done"}
 ```
+
+## Image events
+Whenever the coding agents works on UI elements and produces screenshot artefacts to inspect correctness, upload those artefacts right away in a special node in the map called "Shots" which shows them as they come in, and sets the node text to the timestamp and info of the image.
 
 ## Final handoff
 

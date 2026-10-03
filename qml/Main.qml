@@ -61,12 +61,17 @@ ApplicationWindow {
     }
     color: ShellTheme.colors["#111920"] || "#111920"
     property bool welcomeVisible: false
+    property double welcomeReturnDocumentId: 0
     property string welcomeErrorText: ""
     readonly property var sharingCoordinator: typeof share === "undefined" ? null : share
     function refreshWelcome() { if (welcome.item) welcome.item.refresh() }
     function startWelcomeMap() {
         welcomeVisible = false
         if (activeWorkspace) activeWorkspace.startWelcomeMap()
+    }
+    function dismissWelcomeToPrevious() {
+        if (welcomeReturnDocumentId > 0 && typeof desktopApplication !== "undefined" && desktopApplication)
+            desktopApplication.dismissWelcomeWindow(documentTabId)
     }
     function openShareDialog() { if (activeWorkspace && activeWorkspace.openShareDialog) activeWorkspace.openShareDialog() }
     Binding { target: window.activeWorkspace; property: "visible"; value: false; when: window.welcomeVisible && window.activeWorkspace !== null }
@@ -85,6 +90,13 @@ ApplicationWindow {
     property bool canMergeWindows: false
     property bool outlineVisible: false
     property bool inspectorVisible: true
+    // Leave at least 600 logical pixels for the map when opening the inspector
+    // automatically. An explicit toggle can reopen it while space is limited.
+    readonly property bool inspectorSpaceInsufficient: width - (outlineVisible && width >= 545 ? 225 : 0) < 875
+    onInspectorSpaceInsufficientChanged: if (inspectorSpaceInsufficient) inspectorVisible = false
+    Component.onCompleted: Qt.callLater(function() {
+        if (inspectorSpaceInsufficient) inspectorVisible = false
+    })
     property bool allowClose: false
     readonly property bool documentEdited: activeWorkspace ? activeWorkspace.documentEdited : false
     readonly property bool quitPending: activeWorkspace ? activeWorkspace.quitPending : false

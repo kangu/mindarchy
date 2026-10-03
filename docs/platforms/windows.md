@@ -6,19 +6,19 @@ Target: Windows 11 x64. Windows ARM64 may run the x64 installer using Windows em
 
 Build locally; no GitHub remote or CI service is required.
 
-Use a Windows build machine with CMake, Ninja, Visual Studio C++ Build Tools (MSVC x64 and Windows SDK), Qt 6.11 MSVC x64 including Qt Quick/Quick Controls/Test, and Inno Setup 6.3 or newer. Use an existing Inno Setup installation where available.
+Use a Windows build machine with CMake, Ninja, Visual Studio C++ Build Tools (MSVC x64 and Windows SDK), Qt 6.11 MSVC x64 including Qt Quick/Quick Controls/Test, and Inno Setup 7. Use an existing Inno Setup installation where available.
 
 ```powershell
 # Run once if Qt is not already installed:
 powershell -ExecutionPolicy Bypass -File scripts\bootstrap-windows-qt.ps1
 
-powershell -ExecutionPolicy Bypass -File scripts\release-windows.ps1 `
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\prepare-release-windows.ps1 `
   -QtDir C:\Qt\6.11.2\msvc2022_64 `
-  -InnoCompiler 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe' `
+  -InnoCompiler 'C:\Program Files (x86)\Inno Setup 7\ISCC.exe' `
   -Version 0.1.0
 ```
 
-The script imports the MSVC developer environment, builds and tests, stages the executable, runs `windeployqt` with the QML source directory, copies the app-local compiler runtime and license texts, verifies required DLLs, and invokes Inno Setup. Output: `artifacts/windows/Mindarchy-0.1.0-windows-x64-setup.exe` plus SHA256. Release artifacts are not committed.
+The preparation runner can be launched from a local checkout or Parallels shared folder. For UNC paths it stages the source and build under the local Windows temp directory, then copies the verified installer, checksum, and build metadata back to `artifacts\windows`. The underlying release script imports the MSVC developer environment, builds and tests, stages the executable, runs `windeployqt` with the QML source directory, copies the app-local compiler runtime and license texts, verifies required DLLs, and invokes Inno Setup. Output: `artifacts/windows/Mindarchy-0.1.0-windows-x64-setup.exe` plus SHA256. Release artifacts are not committed.
 
 Qt installations must include their redistributed license texts in `LICENSES` (or the Qt installer `Licenses` directory). Build provenance and the exact Qt version must accompany the release.
 

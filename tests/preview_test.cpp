@@ -11,6 +11,23 @@
 class PreviewTest : public QObject {
     Q_OBJECT
 private slots:
+    void pastedTextUsesBranchFont() {
+        QTextDocument doc;
+        QFont base(mindarchyTextFamily()); base.setPixelSize(20); doc.setDefaultFont(base);
+        QTextCursor seed(&doc);
+        QTextCharFormat branch; branch.setFontFamilies({base.family()}); branch.setFontWeight(QFont::Bold);
+        seed.insertText("Branch", branch);
+        const QString incoming="<span style=\"font-family:Papyrus;font-size:40pt;color:#ff00aa\">pasted</span>";
+        QTextDocument foreign; foreign.setHtml(incoming);
+        insertBranchPlainText(doc, doc.toPlainText().size(), doc.toPlainText().size(), foreign.toPlainText(), 16, QColor("#112233"));
+        QCOMPARE(doc.toPlainText(), QString("Branchpasted"));
+        QTextCursor cursor(&doc); cursor.setPosition(doc.toPlainText().size()-1);
+        const auto format=cursor.charFormat();
+        QCOMPARE(format.font().family(), base.family());
+        QCOMPARE(format.fontWeight(), int(QFont::Bold));
+        QCOMPARE(format.foreground().color(), QColor("#112233"));
+        QCOMPARE(format.property(QTextFormat::FontPixelSize).toInt(), 16);
+    }
     void automaticFontSizeFollowsHierarchy() {
         Engine e(nullptr,Engine::InitialContent::Blank);
         const QString rich="<span style='font-size:48pt;font-weight:700;font-style:italic'>Same title</span>";
@@ -60,6 +77,21 @@ private slots:
                 const auto low=branchGeometry(a,b,style,vertical,QColor("#56836c"),Qt::white,2,1,17,.2);
                 QVERIFY(low.size()<light.size()); QCOMPARE(low.first().path,light.first().path);
             }
+            const auto trunk=trunkGeometry({10,80},{210,80},style,QColor("#56836c"),Qt::white,2,2,17);
+            QVERIFY(!trunk.isEmpty()); QCOMPARE(trunk.first().path.first(),QPointF(10,80)); QCOMPARE(trunk.first().path.last(),QPointF(210,80));
+            QCOMPARE(trunk.first().startWidth,trunk.first().endWidth);
+            QVERIFY(trunkGeometry({10,80},{210,80},style,Qt::black,Qt::white,0,2,1).isEmpty());
+            const auto lowTrunk=trunkGeometry({10,80},{210,80},style,QColor("#56836c"),Qt::white,2,2,17,.2);
+            QVERIFY(lowTrunk.size()<=trunk.size());
+            QCOMPARE(seatOnTrunk({210,80},QRectF(10,40,200,40),false),QPointF(198,80));
+            const auto twig=branchGeometry({20,40},{300,150},style,false,QColor("#56836c"),Qt::white,1.5,0,17);
+            const auto limb=branchGeometry({20,40},{300,150},style,false,QColor("#56836c"),Qt::white,1.5,4,17,1,0);
+            QCOMPARE(twig.first().startWidth,twig.first().endWidth);
+            QVERIFY(limb.first().startWidth>limb.first().endWidth);
+            QCOMPARE(limb.first().endWidth,twig.first().startWidth);
+            const auto deepTwig=branchGeometry({20,40},{300,150},style,false,QColor("#56836c"),Qt::white,1.5,0,17);
+            QCOMPARE(deepTwig.first().startWidth,twig.first().startWidth);
+            QCOMPARE(seatOnTrunk({110,80},QRectF(10,40,200,40),true),QPointF(110,76.5));
             QVERIFY(branchGeometry({0,0},{0,0},style,false,Qt::black,Qt::white,2,1,1).isEmpty());
             QVERIFY(branchGeometry({0,0},{80,30},style,false,Qt::black,Qt::white,0,1,1).isEmpty());
             QImage image(360,220,QImage::Format_ARGB32_Premultiplied); image.fill(Qt::white);

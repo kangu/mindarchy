@@ -11,12 +11,22 @@ Set-StrictMode -Version Latest
 $source = Split-Path $PSScriptRoot -Parent
 if (!$BuildDir) { $BuildDir = Join-Path $source 'build-windows' }
 $BuildDir = [IO.Path]::GetFullPath($BuildDir)
+if ($source.StartsWith('\\')) {
+    throw 'CMake/Ninja cannot build from this UNC source path. Run scripts\prepare-release-windows.ps1 to stage the source on a local disk first.'
+}
+if ($BuildDir.StartsWith('\\')) {
+    throw "CMake/Ninja cannot build in this UNC directory: $BuildDir. Choose a local BuildDir."
+}
+Set-Location -LiteralPath $source
 $stage = Join-Path $BuildDir 'stage'
 $output = Join-Path $source 'artifacts\windows'
 if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw 'Version must be numeric major.minor.patch' }
 if (!(Test-Path "$QtDir\bin\windeployqt.exe")) { throw 'QtDir must be the MSVC x64 Qt installation (with windeployqt.exe).' }
 if (!$InnoCompiler) {
-    $InnoCompiler = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+    $InnoCompiler = @(
+        "${env:ProgramFiles(x86)}\Inno Setup 7\ISCC.exe",
+        "$env:ProgramFiles\Inno Setup 7\ISCC.exe"
+    ) | Where-Object { Test-Path $_ } | Select-Object -First 1
 }
 if (!$InnoCompiler -or !(Test-Path $InnoCompiler)) { throw 'Pass -InnoCompiler with the existing ISCC.exe path.' }
 function Run([string]$Program, [string[]]$Arguments) {

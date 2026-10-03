@@ -41,8 +41,10 @@
     <file>qml/icons/image-down.svg</file>
     <file>qml/icons/italic.svg</file>
     <file>qml/icons/link.svg</file>
+    <file>qml/icons/log-out.svg</file>
     <file>qml/icons/copy.svg</file>
     <file>qml/icons/list-plus.svg</file>
+    <file>qml/icons/split-text.svg</file>
     <file>qml/icons/maximize.svg</file>
     <file>qml/icons/panel-left.svg</file>
     <file>qml/icons/panel-right.svg</file>

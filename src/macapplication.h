@@ -27,7 +27,8 @@ public:
     void start(const QStringList &files, bool fresh, const QString &theme = {});
     QQuickWindow *open(const QString &path = {}, const QString &theme = {});
     QQuickWindow *openExternal(const QString &path, const QString &theme = {});
-    QQuickWindow *openWelcomeWindow();
+    QQuickWindow *openWelcomeWindow(bool returnToPrevious = false);
+    Q_INVOKABLE void dismissWelcomeWindow(qint64 documentId);
     Q_INVOKABLE void openSharedMap(const QString &serverUrl, const QString &mapId);
     bool requestQuit();
     QVariantList windows() const;

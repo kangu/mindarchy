@@ -121,6 +121,29 @@ private slots:
         QCOMPARE(app.windows().size(),3);
         QCOMPARE(QFileInfo(app.activeDocument()->documentPath()).canonicalFilePath(),QFileInfo(thirdPath).canonicalFilePath());
     }
+    void transientWelcomeEscapeReturnsWithoutCreatingAMap() {
+        QTemporaryDir directory;
+        MacApplication app(directory.path()); app.start({},true);
+        auto *previous=app.activeWindow(); QVERIFY(previous);
+        const auto previousId=previous->property("documentTabId").toLongLong();
+        QTest::keyClick(previous,Qt::Key_N,Qt::ControlModifier);
+        auto *welcome=app.activeWindow(); QVERIFY(welcome && welcome!=previous);
+        QTRY_VERIFY(welcome->property("welcomeVisible").toBool());
+        QCOMPARE(welcome->property("welcomeReturnDocumentId").toLongLong(),previousId);
+        QCOMPARE(app.windows().size(),2);
+        QTest::keyClick(welcome,Qt::Key_Escape);
+        QTRY_COMPARE(app.windows().size(),1);
+        QCOMPARE(app.activeWindow(),previous);
+        QCOMPARE(app.activeDocument()->documentPath(),QString());
+        QCOMPARE(app.activeWindow()->property("documentTabId").toLongLong(),previousId);
+        auto *welcomeWithBack=app.openWelcomeWindow(true); QVERIFY(welcomeWithBack && welcomeWithBack!=previous);
+        welcomeWithBack->resize(1380,900);
+        QTRY_VERIFY(welcomeWithBack->property("welcomeVisible").toBool());
+        auto *back=welcomeWithBack->findChild<QQuickItem *>("welcomeBack"); QVERIFY(back && back->isVisible());
+        QTest::mouseClick(welcomeWithBack,Qt::LeftButton,Qt::NoModifier,back->mapToItem(welcomeWithBack->contentItem(),back->boundingRect().center()).toPoint());
+        QTRY_COMPARE(app.windows().size(),1);
+        QCOMPARE(app.activeWindow(),previous);
+    }
     void welcomeWindowPreservesActiveDocument() {
         QTemporaryDir directory;
         Engine saved; const auto path=directory.filePath("Kept open.omm"); QVERIFY(saved.save(path));

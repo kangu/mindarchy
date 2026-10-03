@@ -21,6 +21,40 @@ QPointF unit(QPointF p) {
     return length>.00001 ? p/length : QPointF(1,0);
 }
 QPointF perpendicular(QPointF p) { const auto u=unit(p); return {-u.y(),u.x()}; }
+struct Bark { QColor outline, body, light, grain; bool oak=false, birch=false, ink=false, elven=false; };
+Bark barkOf(const QString &style, QColor tint, QColor background) {
+    const bool dark=(.2126*background.redF()+.7152*background.greenF()+.0722*background.blueF())<.5;
+    Bark bark;
+    bark.oak=style=="Living oak"; bark.birch=style=="Silver birch";
+    bark.ink=style=="Sumi branch"; bark.elven=style=="Elven filigree";
+    if(bark.oak) { bark.outline=QColor(dark?"#ab825c":"#594735");bark.body=QColor(dark?"#c49a70":"#947456");bark.light=QColor(dark?"#ecd0a2":"#c7aa7b");bark.grain=QColor(dark?"#795c42":"#65503b"); }
+    else if(bark.birch) { bark.outline=QColor(dark?"#9aab9d":"#777a66");bark.body=QColor(dark?"#d6ddc9":"#e2dfc6");bark.light=QColor(dark?"#f0f2df":"#f8f3df");bark.grain=QColor(dark?"#60776b":"#666954"); }
+    else if(bark.ink) { bark.outline=QColor(dark?"#c3d4bd":"#384639");bark.body=bark.outline;bark.light=QColor(dark?"#829e83":"#a1aa91");bark.grain=bark.outline; }
+    else if(bark.elven) { bark.outline=QColor(dark?"#b3d4bd":"#46634f");bark.body=bark.outline;bark.light=QColor(dark?"#e0ebd3":"#81977a");bark.grain=bark.outline; }
+    else { bark.outline=QColor(dark?"#c4c8b4":"#5a5a48");bark.body=QColor(dark?"#929b85":"#a4a18a");bark.light=QColor(dark?"#e0dfc8":"#dfdbc1");bark.grain=bark.outline; }
+    bark.outline=mix(bark.outline,tint,.12); bark.body=mix(bark.body,tint,.08);
+    return bark;
+}
+qreal limbThickness(const Bark &bark, qreal width, int reach) {
+    reach=std::clamp(reach,0,14);
+    const qreal user=std::clamp(width/1.5,.55,2.2);
+    if(bark.elven) return std::clamp((.95+.2*reach)*user,.8,2.8);
+    const qreal base=bark.ink?2.2:bark.birch?2.55:bark.oak?2.75:2.4;
+    const qreal step=bark.ink?.7:.95;
+    return std::min(bark.ink?8.:16.,(base+step*reach)*user);
+}
+QPolygonF capArc(QPointF from,QPointF to,QPointF outward) {
+    QPolygonF arc;
+    const QPointF mid=(from+to)*.5, radius=from-mid;
+    const qreal span=std::hypot(radius.x(),radius.y());
+    if(span<.05) return arc;
+    const QPointF out=unit(outward)*span;
+    for(int i=0;i<=8;++i) {
+        const qreal angle=std::numbers::pi*i/8.;
+        arc<<mid+radius*std::cos(angle)+out*std::sin(angle);
+    }
+    return arc;
+}
 struct Ribbon { QPolygonF left, right; };
 Ribbon ribbon(const BranchStroke &stroke) {
     Ribbon r;
@@ -34,50 +68,65 @@ Ribbon ribbon(const BranchStroke &stroke) {
         auto n=i==0 ? after : i==points.size()-1 ? before :
             (before+after)/std::max(.4,1+QPointF::dotProduct(before,after));
         const qreal t=qreal(i)/(points.size()-1);
-        const qreal width=stroke.startWidth*(1-t)+stroke.endWidth*t;
+        const qreal ease=t*t*(3-2*t);
+        const qreal width=stroke.startWidth*(1-ease)+stroke.endWidth*ease;
         r.left<<points[i]+n*width*.5; r.right<<points[i]-n*width*.5;
     }
     return r;
 }
+}
+QPolygonF limbOutline(const Ribbon &r) {
+    QPolygonF polygon;
+    if(r.left.size()<2) return polygon;
+    const auto forward=[&](int i){ return perpendicular(r.right[i]-r.left[i]); };
+    polygon<<capArc(r.right.front(),r.left.front(),-forward(0));
+    polygon<<r.left;
+    polygon<<capArc(r.left.back(),r.right.back(),forward(r.left.size()-1));
+    for(auto i=r.right.crbegin();i!=r.right.crend();++i) polygon<<*i;
+    return polygon;
 }
 QVector<QPointF> branchTriangles(const BranchStroke &stroke) {
     const auto r=ribbon(stroke); QVector<QPointF> triangles;
     for(int i=1;i<r.left.size();++i)
         triangles<<r.left[i-1]<<r.right[i-1]<<r.left[i]
                  <<r.left[i]<<r.right[i-1]<<r.right[i];
+    auto fan=[&](const QPolygonF &arc){
+        if(arc.size()<3) return;
+        const QPointF mid=(arc.first()+arc.last())*.5;
+        for(int i=1;i<arc.size();++i) triangles<<mid<<arc[i-1]<<arc[i];
+    };
+    if(r.left.size()>=2) {
+        const auto forward=[&](int i){ return perpendicular(r.right[i]-r.left[i]); };
+        fan(capArc(r.right.front(),r.left.front(),-forward(0)));
+        fan(capArc(r.left.back(),r.right.back(),forward(r.left.size()-1)));
+    }
     return triangles;
 }
 void paintBranches(QPainter &painter,const QVector<BranchStroke> &strokes) {
     painter.save(); painter.setPen(Qt::NoPen);
     for(const auto &stroke:strokes) {
-        const auto r=ribbon(stroke); if(r.left.isEmpty()) continue;
-        QPolygonF polygon=r.left;
-        for(auto i=r.right.crbegin();i!=r.right.crend();++i) polygon<<*i;
-        painter.setBrush(stroke.color); painter.drawPolygon(polygon);
+        const auto outline=limbOutline(ribbon(stroke));
+        if(outline.isEmpty()) continue;
+        painter.setBrush(stroke.color); painter.drawPolygon(outline);
     }
     painter.restore();
 }
 QVector<BranchStroke> branchGeometry(QPointF a,QPointF b,const QString &style,
-    bool vertical,QColor tint,QColor background,qreal width,int depth,quint32 seed,qreal detail) {
+    bool vertical,QColor tint,QColor background,qreal width,int reach,quint32 seed,qreal detail,int endReach) {
     QVector<BranchStroke> strokes;
     const qreal length=QLineF(a,b).length();
     if(!artisticBranch(style) || width<=0 || tint.alpha()==0 || length<.01) return strokes;
+    if(endReach<0) endReach=reach;
     const bool dark=(.2126*background.redF()+.7152*background.greenF()+.0722*background.blueF())<.5;
-    const bool oak=style=="Living oak", birch=style=="Silver birch", ink=style=="Sumi branch",
-               elven=style=="Elven filigree";
-    QColor outline,body,light,grain;
-    if(oak) { outline=QColor(dark?"#ab825c":"#594735");body=QColor(dark?"#c49a70":"#947456");light=QColor(dark?"#ecd0a2":"#c7aa7b");grain=QColor(dark?"#795c42":"#65503b"); }
-    else if(birch) { outline=QColor(dark?"#9aab9d":"#777a66");body=QColor(dark?"#d6ddc9":"#e2dfc6");light=QColor(dark?"#f0f2df":"#f8f3df");grain=QColor(dark?"#60776b":"#666954"); }
-    else if(ink) { outline=QColor(dark?"#c3d4bd":"#384639");body=outline;light=QColor(dark?"#829e83":"#a1aa91");grain=outline; }
-    else if(elven) { outline=QColor(dark?"#b3d4bd":"#46634f");body=outline;light=QColor(dark?"#e0ebd3":"#81977a");grain=outline; }
-    else { outline=QColor(dark?"#c4c8b4":"#5a5a48");body=QColor(dark?"#929b85":"#a4a18a");light=QColor(dark?"#e0dfc8":"#dfdbc1");grain=outline; }
-    outline=mix(outline,tint,.12);body=mix(body,tint,.08);
-    const qreal thickness=std::min(length*.12,std::clamp(width*(elven?1.05:ink?3.2:birch?4.4:oak?4.8:3.3)/(1+.16*std::max(0,depth-1)),elven?.8:2.,elven?2.5:13.));
-    const qreal tip=std::max(elven?.55:.7,thickness*(elven?.42:.23));
+    const Bark bark=barkOf(style,tint,background);
+    const bool oak=bark.oak, birch=bark.birch, ink=bark.ink, elven=bark.elven;
+    const QColor outline=bark.outline, body=bark.body, light=bark.light, grain=bark.grain;
+    const qreal thickness=limbThickness(bark,width,reach);
+    const qreal tip=limbThickness(bark,width,endReach);
     const qreal phase=(seed%997)*.017;
     const QPointF delta=b-a;
-    const QPointF c1=vertical ? a+QPointF(0,delta.y()*.44):a+QPointF(delta.x()*.44,0);
-    const QPointF c2=vertical ? b-QPointF(0,delta.y()*.44):b-QPointF(delta.x()*.44,0);
+    const QPointF c1=vertical ? a+QPointF(0,delta.y()*.62):a+QPointF(delta.x()*.62,0);
+    const QPointF c2=vertical ? b-QPointF(0,delta.y()*.62):b-QPointF(delta.x()*.62,0);
     QPolygonF path; constexpr int count=64;
     for(int i=0;i<=count;++i) {
         const qreal t=qreal(i)/count,u=1-t;
@@ -85,7 +134,7 @@ QVector<BranchStroke> branchGeometry(QPointF a,QPointF b,const QString &style,
         const QPointF tangent=(c1-a)*(3*u*u)+(c2-c1)*(6*u*t)+(b-c2)*(3*t*t);
         // Endpoint envelope leaves node attachment points exact; seed is stable as nodes move.
         const qreal wave=std::sin(t*std::numbers::pi)*std::sin(t*std::numbers::pi*3+phase);
-        path<<p+perpendicular(tangent)*wave*std::min(length*.02,elven?2.:4.);
+        path<<p+perpendicular(tangent)*wave*std::min(length*.012,elven?1.4:2.2);
     }
     auto add=[&](QPolygonF p,QColor color,qreal first,qreal last) {
         color.setAlphaF(color.alphaF()*tint.alphaF());
@@ -156,6 +205,68 @@ QVector<BranchStroke> branchGeometry(QPointF a,QPointF b,const QString &style,
         }
     }
     return strokes;
+}
+QVector<BranchStroke> trunkGeometry(QPointF a,QPointF b,const QString &style,
+    QColor tint,QColor background,qreal width,int depth,quint32 seed,qreal detail) {
+    QVector<BranchStroke> strokes;
+    const qreal length=QLineF(a,b).length();
+    if(!artisticBranch(style) || width<=0 || tint.alpha()==0 || length<1) return strokes;
+    const Bark bark=barkOf(style,tint,background);
+    const qreal thickness=limbThickness(bark,width,depth);
+    const qreal phase=(seed%997)*.017;
+    const QPointF delta=b-a, normal=perpendicular(delta);
+    QPolygonF path; constexpr int count=32;
+    for(int i=0;i<=count;++i) {
+        const qreal t=qreal(i)/count;
+        const qreal wave=std::sin(t*std::numbers::pi)*std::sin(t*std::numbers::pi*2+phase);
+        path<<a*(1-t)+b*t+normal*wave*std::min(length*.012,1.5);
+    }
+    auto add=[&](QPolygonF p,QColor color,qreal first,qreal last) {
+        color.setAlphaF(color.alphaF()*tint.alphaF());
+        strokes.append({p,color,first,last});
+    };
+    auto sample=[&](qreal t,qreal offset=0.) {
+        t=std::clamp(t,0.,1.); const qreal index=t*count; const int i=std::min(count-1,int(index));
+        return path[i]+(path[i+1]-path[i])*(index-i)+perpendicular(path[i+1]-path[i])*offset;
+    };
+    add(path,bark.outline,thickness,thickness);
+    if(!bark.elven && !bark.ink) {
+        add(path,bark.body,thickness*.77,thickness*.77);
+        QPolygonF highlight;
+        for(int i=0;i<=count;++i) highlight<<sample(qreal(i)/count,-thickness*.16);
+        add(highlight,bark.light,thickness*.21,thickness*.21);
+    }
+    if(detail<.48 || length<28 || bark.elven) return strokes;
+    const int fibers=bark.ink?4:bark.oak?5:3;
+    for(int f=0;f<fibers;++f) {
+        QPolygonF fiber;
+        for(int i=0;i<=24;++i) {
+            const qreal t=.06+.88*i/24.;
+            const qreal offset=thickness*((qreal(f)/(fibers-1)-.5)*.55+.04*std::sin(t*18+phase+f));
+            fiber<<sample(t,offset);
+        }
+        add(fiber,bark.ink?bark.light:bark.grain,bark.ink?.42:.33,.22);
+    }
+    if(bark.oak || bark.birch) {
+        const int marks=std::clamp(int(length/22),1,8);
+        for(int i=0;i<marks;++i) {
+            const qreal t=.16+.68*(i+.25*std::sin(phase+i))/marks;
+            const auto center=sample(t), n=perpendicular(sample(t+.02)-sample(t-.02));
+            const auto tangent=unit(sample(t+.02)-sample(t-.02));
+            const qreal side=i%2?1.:-1.;
+            add({center+n*thickness*.34*side,center+n*thickness*.02*side+tangent*(bark.birch?1.5:2.4),
+                 center-n*thickness*.14*side+tangent*(bark.birch?1.:3.5)},bark.grain,bark.birch?.85:.45,.25);
+        }
+    }
+    return strokes;
+}
+QPointF seatOnTrunk(QPointF point,QRectF node,bool perpendicular) {
+    if(node.width()<8 || std::abs(point.y()-node.bottom())>1.25) return point;
+    const qreal tuck=std::clamp(node.width()*.08,5.,12.);
+    if(point.x()<=node.left()+1.25) return {node.left()+tuck,node.bottom()};
+    if(point.x()>=node.right()-1.25) return {node.right()-tuck,node.bottom()};
+    if(perpendicular) return {point.x(),node.bottom()-3.5};
+    return point;
 }
 QPolygonF taskCheckPath(QRectF box,bool compact) {
     // A long rising finish and short rounded foot give the mark a clear silhouette.

@@ -23,6 +23,22 @@ QImage renderMapPreview(const Engine &engine, QSize maximum) {
     const auto &nodes=engine.nodes();
     const bool vertical=engine.layout()=="Vertical", compact=engine.layout()=="Compact";
     QSet<int> visible(engine.visibleIds().begin(),engine.visibleIds().end());
+    QHash<int,int> reachBelow;
+    for(auto it=nodes.cbegin(); it!=nodes.cend(); ++it) {
+        int id=it.key();
+        for(int guard=0; nodes.contains(id) && guard<64; ++guard) {
+            if(reachBelow.contains(id)) break;
+            int pending=-1, below=0;
+            for(int child:nodes[id].children) if(nodes.contains(child)) {
+                const int childReach=reachBelow.value(child,-1);
+                if(childReach<0) { pending=child; break; }
+                below=std::max(below,1+childReach);
+            }
+            if(pending>=0) { id=pending; continue; }
+            reachBelow.insert(id,below);
+            id=nodes[id].parent;
+        }
+    }
     for(int id:engine.visibleIds()) {
         const auto &n=nodes[id]; if(!visible.contains(n.parent)) continue;
         const auto r=n.rect, parent=nodes[n.parent].rect;
@@ -37,10 +53,15 @@ QImage renderMapPreview(const Engine &engine, QSize maximum) {
             if(style.shape==NodeShape::Underline) b.setY(r.bottom());
             if(!compact && engine.appearance(n.parent).shape==NodeShape::Underline) a.setY(parent.bottom());
         }
+        if(MapDrawing::artisticBranch(engine.branchStyle())) {
+            if(engine.appearance(n.parent).shape==NodeShape::Underline)
+                a=MapDrawing::seatOnTrunk(a,parent,vertical);
+            if(style.shape==NodeShape::Underline) b=MapDrawing::seatOnTrunk(b,r,false);
+        }
         if(style.branchWidth>0) {
             if(MapDrawing::artisticBranch(engine.branchStyle()))
                 MapDrawing::paintBranches(painter,MapDrawing::branchGeometry(a,b,engine.branchStyle(),
-                    vertical || compact,style.branch,engine.canvasColor(),style.branchWidth,n.depth,quint32(id),scale));
+                    vertical || compact,style.branch,engine.canvasColor(),style.branchWidth,reachBelow.value(n.parent),quint32(id),scale,reachBelow.value(id)));
             else {
                 painter.setPen(QPen(style.branch,style.branchWidth,style.branchStroke));
                 painter.drawPolyline(MapDrawing::edgePath(a,b,compact || engine.branchStyle()=="Angular",vertical || compact));
@@ -56,8 +77,13 @@ QImage renderMapPreview(const Engine &engine, QSize maximum) {
         painter.setPen(style.borderWidth>0 ? QPen(style.border,style.borderWidth,style.borderStyle) : QPen(Qt::NoPen));
         painter.setBrush(style.fill);
         if(style.shape==NodeShape::Underline) {
-            painter.setPen(QPen(style.branch,style.branchWidth,style.branchStroke));
-            if(style.branchWidth>0) painter.drawLine(r.bottomLeft(),r.bottomRight());
+            if(MapDrawing::artisticBranch(engine.branchStyle()) && style.branchWidth>0)
+                MapDrawing::paintBranches(painter,MapDrawing::trunkGeometry(r.bottomLeft(),r.bottomRight(),engine.branchStyle(),
+                    style.branch,engine.canvasColor(),style.branchWidth,reachBelow.value(id),quint32(id),scale));
+            else {
+                painter.setPen(QPen(style.branch,style.branchWidth,style.branchStroke));
+                if(style.branchWidth>0) painter.drawLine(r.bottomLeft(),r.bottomRight());
+            }
         } else if(style.shape!=NodeShape::Embedded) painter.drawPolygon(MapDrawing::shapePolygon(r,style.shape,style.radius));
         // Labels smaller than a few output pixels are illegible; avoid spending
         // seconds shaping thousands of texts in overview thumbnails.
