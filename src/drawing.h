@@ -12,9 +12,15 @@ struct BranchStroke {
 };
 QStringList branchStyles();
 bool artisticBranch(const QString &style);
+// `reach` is how many levels sit below the start of the limb. `endReach` is the same
+// measure at the far end. Leaves stay at a minimum; extra levels thicken only the parents.
 QVector<BranchStroke> branchGeometry(QPointF a, QPointF b, const QString &style,
-    bool vertical, QColor tint, QColor background, qreal width, int depth, quint32 seed,
-    qreal detail = 1);
+    bool vertical, QColor tint, QColor background, qreal width, int reach, quint32 seed,
+    qreal detail = 1, int endReach = -1);
+QVector<BranchStroke> trunkGeometry(QPointF a, QPointF b, const QString &style,
+    QColor tint, QColor background, qreal width, int reach, quint32 seed, qreal detail = 1);
+// Slide a connector endpoint onto an underline trunk so the two limbs overlap.
+QPointF seatOnTrunk(QPointF point, QRectF node, bool perpendicular);
 QVector<QPointF> branchTriangles(const BranchStroke &stroke);
 void paintBranches(QPainter &painter, const QVector<BranchStroke> &strokes);
 

@@ -10,6 +10,7 @@
 #include <QGuiApplication>
 #include <QMimeData>
 #include <QRegularExpression>
+#include <QSignalBlocker>
 #include <QTime>
 #include <QElapsedTimer>
 #include <QFile>
@@ -22,6 +23,7 @@
 #include <QJsonObject>
 #include <QSaveFile>
 #include <QTextBlock>
+#include <QTextBoundaryFinder>
 #include <QTextDocument>
 #include <QTextFragment>
 #include <QUrl>
@@ -54,6 +56,26 @@ bool validLayout(const QString &s) {
 }
 bool validSpacing(const QString &s) { return s == "Narrow" || s == "Standard" || s == "Wide"; }
 bool validBranch(const QString &s) { return MapDrawing::branchStyles().contains(s); }
+QStringList sentenceSegments(const QString &html) {
+    QTextDocument document;
+    document.setHtml(html);
+    const QString plain = document.toPlainText().simplified();
+    if (plain.isEmpty()) return {};
+
+    QStringList result;
+    QTextBoundaryFinder finder(QTextBoundaryFinder::Sentence, plain);
+    finder.toStart();
+    int start = 0;
+    for (int boundary = finder.toNextBoundary(); boundary >= 0; boundary = finder.toNextBoundary()) {
+        if (boundary <= start) continue;
+        const QString segment = plain.mid(start, boundary - start).trimmed();
+        if (!segment.isEmpty()) result.append(segment);
+        start = boundary;
+    }
+    const QString tail = plain.mid(start).trimmed();
+    if (!tail.isEmpty()) result.append(tail);
+    return result;
+}
 bool validNodeStyle(const QVariantMap &s) {
     for (auto it=s.begin(); it!=s.end(); ++it) {
         const QString k=it.key(); const QVariant v=it.value();
@@ -448,7 +470,7 @@ void Engine::select(int id, bool extend) {
     m_selected = id;
     emit changed();
 }
-void Engine::add(int parent, int after, QString kind, QString dateView, std::optional<QPointF> position, bool emptyText) {
+void Engine::add(int parent, int after, QString kind, QString dateView, std::optional<QPointF> position, bool emptyText, bool createCheckpoint, bool requestEdit, const MapNode *inheritFrom, QString initialText) {
     if (position && (!std::isfinite(position->x()) || !std::isfinite(position->y()) ||
         std::abs(position->x()) > 1e5 || std::abs(position->y()) > 1e5)) return;
     if (!m_nodes.contains(parent))
@@ -468,13 +490,14 @@ void Engine::add(int parent, int after, QString kind, QString dateView, std::opt
     }
     const auto previousNodes=m_manual ? m_nodes : QHash<int,MapNode>();
     const auto previousVisible=m_visible;
-    checkpoint();
+    if (createCheckpoint) checkpoint();
     MapNode n;
     n.id = m_nextId++;
     n.parent = parent;
     n.kind=kind;
-    n.task=kind=="text" && m_nodes.value(parent).task;
-    n.text = kind=="date" ? "Date" : emptyText || !m_nodes.value(parent).meetingSection.isEmpty() ? "" : "New idea";
+    n.task=kind=="text" && (inheritFrom ? inheritFrom->task : m_nodes.value(parent).task);
+    n.text = !initialText.isNull() ? std::move(initialText) : kind=="date" ? "Date" : emptyText || !m_nodes.value(parent).meetingSection.isEmpty() ? "" : "New idea";
+    if (inheritFrom) n.style = inheritFrom->style;
     if(kind=="date") { n.calendar.view=dateView; n.calendar.anchor=QDate::currentDate(); }
     m_nodes.insert(n.id, n);
     auto &children = m_nodes[parent].children;
@@ -510,7 +533,7 @@ void Engine::add(int parent, int after, QString kind, QString dateView, std::opt
         }
         rebuild();
     }
-    if(kind=="text") emit editRequested(n.id);
+    if(kind=="text" && requestEdit) emit editRequested(n.id);
 }
 void Engine::addChild() { add(m_selected); }
 bool Engine::loadWelcomeTemplate(const QString &templateId) {
@@ -659,6 +682,75 @@ bool Engine::setText(int id, QString text) {
     m_textCache.insert(id, measurement);
     m_nodes[id].text = text;
     rebuild();
+    return true;
+}
+int Engine::selectedSentenceCount() const {
+    if (!m_nodes.contains(m_selected) || m_selection.size() != 1 || m_nodes.value(m_selected).kind != "text")
+        return 0;
+    return sentenceSegments(m_nodes.value(m_selected).text).size();
+}
+bool Engine::splitSelectedIntoSentences() {
+    if (!m_nodes.contains(m_selected) || m_selection.size() != 1 || m_nodes.value(m_selected).kind != "text")
+        return false;
+    const int id = m_selected;
+    const MapNode source = m_nodes.value(id);
+    const QStringList sentences = sentenceSegments(source.text);
+    if (sentences.size() < 2)
+        return false;
+    const int extraNodes = sentences.size() - 1;
+    if (m_nodes.size() + extraNodes > MaxNodes)
+        return fail("Splitting this text would exceed the 10,000 node limit.");
+    for (const QString &sentence : sentences) {
+        TextMeasure measurement;
+        if (sentence.size() > MaxText ||
+            !measureText(sentence, source.task, measurement, source.style.value("width").toDouble(), {}, source.depth))
+            return fail("One or more sentences cannot fit in a node.");
+    }
+
+    QHash<int, QPointF> previousCenters;
+    if (m_manual)
+        for (int visibleId : m_visible)
+            previousCenters.insert(visibleId, m_nodes.value(visibleId).rect.center());
+    QSignalBlocker notifications(this);
+    if (!setText(id, sentences.first())) {
+        notifications.unblock();
+        emit changed();
+        return false;
+    }
+    if (m_manual) {
+        for (int visibleId : m_visible) {
+            if (!previousCenters.contains(visibleId)) continue;
+            auto &node = m_nodes[visibleId];
+            const QPointF base = m_layoutRects.value(visibleId).center();
+            const QPointF desired = previousCenters.value(visibleId);
+            if (node.parent < 0) {
+                node.manualOffset = desired - base;
+            } else if (m_layout == "Horizontal") {
+                auto relative = desired - previousCenters.value(node.parent, m_nodes.value(node.parent).rect.center());
+                if (node.parent != 1 && previousCenters.value(node.parent, m_nodes.value(node.parent).rect.center()).x() <
+                    previousCenters.value(1, m_nodes.value(1).rect.center()).x())
+                    relative.setX(-relative.x());
+                node.manualOffset = relative - (base - m_layoutRects.value(node.parent).center());
+            } else {
+                const QPointF parentDesired = previousCenters.value(node.parent, m_nodes.value(node.parent).rect.center());
+                node.manualOffset = (desired - parentDesired) - (base - m_layoutRects.value(node.parent).center());
+            }
+        }
+        rebuild();
+    }
+    int after = id;
+    for (int i = 1; i < sentences.size(); ++i) {
+        add(source.parent < 0 ? 1 : source.parent, after, "text", "week", {}, true, false, false,
+            &source, sentences.at(i));
+        const int newId = m_selected;
+        if (!m_nodes.contains(newId) || newId == id)
+            return false;
+        after = newId;
+    }
+    select(id);
+    notifications.unblock();
+    emit outlineChanged();
+    emit changed();
     return true;
 }
 void Engine::setNotes(QString text) {

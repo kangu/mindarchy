@@ -56,6 +56,7 @@ class Engine : public QObject {
     Q_PROPERTY(QString selectedEntryPrompt READ selectedEntryPrompt NOTIFY changed)
     Q_PROPERTY(QString selectedKind READ selectedKind NOTIFY changed)
     Q_PROPERTY(QString selectedText READ selectedText NOTIFY changed)
+    Q_PROPERTY(int selectedSentenceCount READ selectedSentenceCount NOTIFY changed)
     Q_PROPERTY(QVariantList selectedResources READ selectedResources NOTIFY changed)
     Q_PROPERTY(QString selectedNotes READ selectedNotes NOTIFY changed)
     Q_PROPERTY(bool selectedTask READ selectedTask NOTIFY changed)
@@ -112,6 +113,7 @@ class Engine : public QObject {
     Q_INVOKABLE bool setDateEntry(int id, QString date, QString text);
     Q_INVOKABLE QString dateEntry(int id, QString date) const;
     QString selectedText() const { return m_nodes.value(m_selected).text; }
+    int selectedSentenceCount() const;
     QVariantList selectedResources() const { return m_nodes.value(m_selected).resources; }
     Q_INVOKABLE bool importImage(int id, QString path);
     bool selectedHasImage() const { return hasImage(selectedId()); }
@@ -183,6 +185,7 @@ class Engine : public QObject {
     Q_INVOKABLE void toggleTask();
     Q_INVOKABLE void toggleChecked();
     Q_INVOKABLE bool setText(int id, QString text);
+    Q_INVOKABLE bool splitSelectedIntoSentences();
     QSizeF previewTextSize(int id, const QString &text) const;
     Q_INVOKABLE void selectMany(QVariantList ids, bool extend = false);
     Q_INVOKABLE void setNotes(QString text);
@@ -265,7 +268,7 @@ class Engine : public QObject {
     void restore(const State &state);
     void checkpoint();
     void rebuild();
-    void add(int parent, int after = -1, QString kind = "text", QString dateView = "week", std::optional<QPointF> position = {}, bool emptyText = false);
+    void add(int parent, int after = -1, QString kind = "text", QString dateView = "week", std::optional<QPointF> position = {}, bool emptyText = false, bool createCheckpoint = true, bool requestEdit = true, const MapNode *inheritFrom = nullptr, QString initialText = {});
     bool fail(const QString &error);
     // One entry per current node; font15, zero document margin and renderer padding
     // are fixed measurement constants. Text and task changes replace the entry.

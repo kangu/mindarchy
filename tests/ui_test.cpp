@@ -103,6 +103,11 @@ class UiTest : public QObject {
         QVERIFY(QMetaObject::invokeMethod(shareDialog,"close"));
         QTRY_VERIFY(!shareDialog->property("visible").toBool());
         QVERIFY(findVisual(home,"welcomeLocalMap0"));
+        auto *preview=findVisual(home,"welcomeMapPreview0"); QVERIFY(preview);
+        QTRY_VERIFY(preview->width()>200 && preview->height()>120);
+        QTRY_VERIFY(preview->property("source").toUrl().toString().startsWith("image://recent/"));
+        auto *mapTitle=findVisual(home,"welcomeMapTitle0"); QVERIFY(mapTitle);
+        QCOMPARE(mapTitle->property("text").toString(),QStringLiteral("Local one"));
         window->resize(800,900); QTRY_COMPARE(grid->property("columns").toInt(),2);
         window->resize(600,900); QTRY_COMPARE(grid->property("columns").toInt(),1);
         Engine blank(nullptr,Engine::InitialContent::Blank);
@@ -114,6 +119,51 @@ class UiTest : public QObject {
         QCOMPARE(document->nodes().value(1).text,QStringLiteral("Client planner"));
         QVERIFY(document->nodeCount() >= 10);
         document->setRecentDirectory(""); document->loadFixture(1);
+    }
+
+    void selectedNodeSplitActionIsAvailableOnlyForMultipleSentences() {
+        auto *action = window->findChild<QQuickItem *>("splitNodeIntoSentences");
+        QVERIFY(action);
+        auto checkThemeStyle = [&](const QString &theme) {
+            document->setThemeId(theme);
+            QVERIFY(document->setText(1, QStringLiteral("First sentence. Second sentence!")));
+            document->select(1);
+            canvas->forceActiveFocus();
+            const QRectF selectedRect = canvas->property("selectedNodeActionRect").toRectF();
+            const qreal expectedX = qMax<qreal>(8, qMin(canvas->width() - action->width() - 8, selectedRect.right() + 8));
+            QCOMPARE(action->x(), expectedX);
+            QTRY_VERIFY(action->isVisible());
+            QCOMPARE(action->width(), 24.0);
+            QCOMPARE(action->height(), 24.0);
+            auto *background = action->findChild<QQuickItem *>("splitSentenceActionBackground");
+            QVERIFY(background);
+            QCOMPARE(background->property("radius").toReal(), 12.0);
+            QCOMPARE(background->property("color").value<QColor>(), canvas->property("creationHandleFill").value<QColor>());
+            QCOMPARE(action->property("controlInk").value<QColor>(), document->canvasColor());
+        };
+        checkThemeStyle(QStringLiteral("paper"));
+        checkThemeStyle(QStringLiteral("lab"));
+        const int initialCount = document->nodeCount();
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+            action->mapToScene(QPointF(action->width() / 2, action->height() / 2)).toPoint());
+        QTRY_COMPARE(document->nodeCount(), initialCount + 1);
+        QCOMPARE(plain(1), QStringLiteral("First sentence."));
+        const int secondSentence = document->nodes().value(1).children.last();
+        QCOMPARE(plain(secondSentence), QStringLiteral("Second sentence!"));
+
+        QVERIFY(document->setText(1, QStringLiteral("A single sentence.")));
+        document->select(1);
+        QTRY_VERIFY(!action->isVisible());
+
+        QVERIFY(document->setText(1, QStringLiteral("First sentence. Second sentence!")));
+        document->select(1);
+        QTRY_VERIFY(action->isVisible());
+        const qreal anchoredX = action->x();
+        const qreal anchoredY = action->y();
+        document->select(-1);
+        QCOMPARE(action->x(), anchoredX);
+        QCOMPARE(action->y(), anchoredY);
+        QTRY_VERIFY(!action->isVisible());
     }
 
     void criticalMapWorkflow() {
@@ -1257,21 +1307,53 @@ class UiTest : public QObject {
         auto *menu=window->findChild<QObject *>("fileActionsMenu"); QVERIFY(menu);
         button->forceActiveFocus(); QTest::keyClick(window,Qt::Key_Return);
         QTRY_VERIFY(menu->property("opened").toBool());
-        QCOMPARE(menu->property("count").toInt(),5);
+        QCOMPARE(menu->property("count").toInt(),7);
         auto *first=window->findChild<QQuickItem *>("newDocumentButton"); QVERIFY(first);
         QTRY_VERIFY(first->hasActiveFocus());
+        auto *quit=window->findChild<QQuickItem *>("quitMindarchyButton"); QVERIFY(quit);
+        auto *exportItem=window->findChild<QQuickItem *>("exportDocumentButton"); QVERIFY(exportItem);
+        QVERIFY2(quit->y() > exportItem->y(), "Quit Mindarchy must be the final File menu action");
         if(const auto path=qEnvironmentVariable("MINDARCHY_FILE_MENU_SCREENSHOT");!path.isEmpty()) {
             QTest::qWait(180); QVERIFY(window->grabWindow().save(path));
         }
+        document->setText(1,QStringLiteral("Unsaved map changes"));
+        quit->forceActiveFocus();
+        QTest::keyClick(window,Qt::Key_Space);
+        auto *closeConfirmation=window->findChild<QObject *>("closeConfirmation"); QVERIFY(closeConfirmation);
+        QTRY_VERIFY(closeConfirmation->property("visible").toBool());
+        auto *cancelClose=window->findChild<QQuickItem *>("closeCancel"); QVERIFY(cancelClose);
+        QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,
+            cancelClose->mapToScene(QPointF(cancelClose->width()/2,cancelClose->height()/2)).toPoint());
+        QTRY_VERIFY(!closeConfirmation->property("visible").toBool());
         QTest::keyClick(window,Qt::Key_Escape); QTRY_VERIFY(!menu->property("visible").toBool());
         button->forceActiveFocus(); QTest::keyClick(window,Qt::Key_Down);
         QTRY_VERIFY(menu->property("opened").toBool());
-        auto *exportItem=window->findChild<QQuickItem *>("exportDocumentButton"); QVERIFY(exportItem);
+        exportItem=window->findChild<QQuickItem *>("exportDocumentButton"); QVERIFY(exportItem);
         exportItem->forceActiveFocus(); QTest::keyClick(window,Qt::Key_Space);
         auto *dialog=window->findChild<QObject *>("exportImageDialog"); QVERIFY(dialog);
         QTRY_VERIFY(dialog->property("visible").toBool());
         QTest::keyClick(QGuiApplication::focusWindow()?QGuiApplication::focusWindow():window,Qt::Key_Escape);
         QTRY_VERIFY(!dialog->property("visible").toBool()); window->requestActivate(); canvas->forceActiveFocus();
+    }
+    void inspectorClosesWhenCanvasSpaceIsLimitedButAllowsManualReopen() {
+        auto *inspector=window->findChild<QQuickItem *>("inspectorSidebar"); QVERIFY(inspector);
+        window->resize(1380,900);
+        window->setProperty("outlineVisible",false);
+        window->setProperty("inspectorVisible",true);
+        QTRY_VERIFY(inspector->isVisible());
+        window->resize(637,774);
+        QTRY_VERIFY(!inspector->isVisible());
+        QVERIFY(canvas->width() >= 600);
+        window->setProperty("inspectorVisible",true);
+        QTRY_VERIFY(inspector->isVisible());
+        window->resize(620,774);
+        QTRY_VERIFY(inspector->isVisible());
+        window->resize(1380,900);
+        QTRY_VERIFY(!window->property("inspectorSpaceInsufficient").toBool());
+        window->resize(800,774);
+        QTRY_VERIFY(!inspector->isVisible());
+        window->resize(1380,900);
+        window->setProperty("inspectorVisible",true);
     }
     void addMenuCondensesActions() {
         document->select(2); document->select(1);
@@ -1545,6 +1627,29 @@ class UiTest : public QObject {
         window->setProperty("welcomeVisible",true); QTRY_VERIFY(focused("welcomeTemplateBlank"));
         QTest::keyClick(window,Qt::Key_Return);
         QTRY_VERIFY(!window->property("welcomeVisible").toBool()); QTRY_VERIFY(canvas->editing()); canvas->endEdit();
+    }
+    void startingBlankMapCentersRootAtCanvasForDifferentWindowSizes() {
+        Engine blank(nullptr, Engine::InitialContent::Blank);
+        QVERIFY(document->loadDocumentBytes(blank.documentBytes(), QString()));
+
+        auto startAtSize = [this](QSize size) {
+            window->resize(size);
+            window->setProperty("welcomeVisible", true);
+            auto *blankMap = window->findChild<QQuickItem *>("welcomeTemplateBlank");
+            QTRY_VERIFY(blankMap);
+            QVERIFY(QMetaObject::invokeMethod(blankMap, "clicked"));
+            QTRY_VERIFY(!window->property("welcomeVisible").toBool());
+            QTRY_VERIFY(canvas->editing());
+            const QPointF rootCenter = canvas->mapFromWorld(document->nodes().value(1).rect.center());
+            QVERIFY2(qAbs(rootCenter.x() - canvas->width() / 2) < 1.0,
+                     qPrintable(QString("root x=%1 canvas center x=%2").arg(rootCenter.x()).arg(canvas->width()/2)));
+            QVERIFY2(qAbs(rootCenter.y() - canvas->height() / 2) < 1.0,
+                     qPrintable(QString("root y=%1 canvas center y=%2").arg(rootCenter.y()).arg(canvas->height()/2)));
+            canvas->endEdit();
+        };
+
+        startAtSize({600,640});
+        startAtSize({1380,900});
     }
     void welcomeSectionsAndLocalMapOpening() {
         QTemporaryDir directory;

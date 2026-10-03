@@ -1,7 +1,7 @@
 # Cross-platform trackpad pinch-to-zoom — design
 
 Date: 2026-09-28
-Status: Proposed; conversational design sections approved, pending written-spec review
+Status: Implemented; conversational design and implementation plan approved
 Scope: `MindCanvas` input handling, a Windows Precision Touchpad adapter, CMake platform wiring, and canvas/input tests.
 
 ## Goal
@@ -51,7 +51,7 @@ Registration and native message handling are enabled only when the required Wind
 
 ## Verification
 
-Automated canvas tests synthesize native zoom updates and verify zoom direction, focal-point stability, bounds, gesture reset, and coexistence with two-finger pan. Existing wheel tests continue to verify that trackpad scroll pans and Ctrl+wheel zooms. Windows adapter tests exercise pointer-frame normalization and the initialization-failure pass-through path without requiring physical input hardware.
+Automated canvas tests synthesize native zoom updates and verify zoom direction, focal-point stability, bounds, invalid-input handling, combined pan/zoom, and canvas-local focal coordinates. Existing wheel tests continue to verify that trackpad scroll pans and Ctrl+wheel zooms. The Windows adapter includes fake-API tests for pointer-frame normalization, cancellation, teardown, and registration-failure pass-through; these tests still need to run in a Windows 11 Qt build.
 
 Platform acceptance requires a physical-device smoke check before claiming full platform support:
 
@@ -59,7 +59,7 @@ Platform acceptance requires a physical-device smoke check before claiming full 
 - Omarchy/Wayland: the same checks on the supported compositor/protocol path; record the compositor and Qt platform plugin used.
 - Windows 11 x64 with a Precision Touchpad: pinch in/out and two-finger pan, checking settings-respecting behavior and no duplicate wheel movement. Also verify Ctrl+wheel fallback.
 
-Build and run the relevant offscreen canvas/input tests on the development machine, compile the Windows-only adapter in the Windows CI or build environment, and run physical smoke tests on all three platforms before release. The current macOS workspace cannot establish physical Omarchy or Windows hardware behavior by itself.
+The macOS arm64 `mindarchy` and `canvas_test` targets build, and the offscreen canvas suite passes (42 tests). The wider `ctest -LE '^native$'` run still fails in the UI suite: `desktopMenusExposeSharedCommands` expects a menu count of 1 but receives 3, and `codingSessionIndicatorsTrackRuntimeLifecycle` crashes while querying a QML visual. Windows adapter tests and build remain unverified because this macOS workspace has no Windows compiler or SDK. Physical trackpad checks on macOS, supported Omarchy/Wayland, and Windows 11 Precision Touchpad remain outstanding; the current environment cannot establish Omarchy or Windows hardware behavior.
 
 ## Acceptance criteria
 

@@ -147,7 +147,7 @@ public:
                     Q_ARG(QVariant, rootNodeId), Q_ARG(QVariant, newestNodeId), Q_ARG(QVariant, title));
             });
         connect(&engine,&Engine::tabActionRequested,this,[this](QString action,qint64 target) { application->m_active=window; application->tabAction(action,target); });
-        connect(&engine,&Engine::newDocumentRequested,this,[this] { application->openWelcomeWindow(); });
+        connect(&engine,&Engine::newDocumentRequested,this,[this] { application->openWelcomeWindow(true); });
         connect(&engine,&Engine::openDocumentRequested,this,[this](QString file) { application->open(file); });
         connect(&engine,&Engine::windowCloseApproved,this,[this](bool) { recovery->remove(); session->forgetDocument(); });
         connect(&engine,&Engine::quitRequested,this,[this] { application->requestQuit(); });
@@ -374,13 +374,34 @@ QQuickWindow *MacApplication::openDocument(const QString &path,const QString &th
     }
     m_documents.push_back(document); activate(document->id); return document->window;
 }
-QQuickWindow *MacApplication::openWelcomeWindow() {
+QQuickWindow *MacApplication::openWelcomeWindow(bool returnToPrevious) {
     if(!prepareTabCommand()) return nullptr;
+    auto *previous=activeWindow();
+    const auto previousId=previous ? previous->property("documentTabId").toLongLong() : 0;
+    const auto priorReturnId=previous ? previous->property("welcomeReturnDocumentId").toLongLong() : 0;
     auto *home=open();
     if(!home) return nullptr;
+    const auto returnId=returnToPrevious && previous
+        ? (home==previous && previous->property("welcomeVisible").toBool() ? priorReturnId : (home!=previous ? previousId : 0))
+        : 0;
+    home->setProperty("welcomeReturnDocumentId",returnId);
     home->setProperty("welcomeVisible",true);
     QMetaObject::invokeMethod(home,"refreshWelcome");
     return home;
+}
+void MacApplication::dismissWelcomeWindow(qint64 documentId) {
+    if(m_quitting) return;
+    MacDocumentWindow *welcome=nullptr;
+    for(auto *document:m_documents) if(document->id==documentId) { welcome=document; break; }
+    if(!welcome || !welcome->window->property("welcomeVisible").toBool()) return;
+    const auto returnId=welcome->window->property("welcomeReturnDocumentId").toLongLong();
+    if(returnId<=0 || returnId==documentId) return;
+    const bool destinationExists=std::any_of(m_documents.begin(),m_documents.end(),[returnId](auto *document) { return document->id==returnId; });
+    if(!destinationExists) return;
+    welcome->recovery->remove();
+    welcome->session->forgetDocument();
+    remove(welcome);
+    activate(returnId);
 }
 void MacApplication::openSharedMap(const QString &serverUrl, const QString &mapId) {
     if (serverUrl.trimmed().isEmpty() || mapId.trimmed().isEmpty()) return;
@@ -524,7 +545,7 @@ void MacApplication::activate(qint64 id) {
 }
 void MacApplication::reopen() { if(m_documents.empty()) { if(auto *host=open()) host->setProperty("welcomeVisible",true); } else if(auto *host=activeWindow()) activate(host->property("documentTabId").toLongLong()); }
 void MacApplication::command(const QString &action,const QString &path) {
-    if(action=="new") { openWelcomeWindow(); return; }
+    if(action=="new") { openWelcomeWindow(true); return; }
     if(action=="newtab") { tabAction("new"); return; }
     if(action=="recent") { open(path); return; }
     if(action=="clear") { RecentDocuments(m_directory).clear(); if(auto *host=activeWindow()) QMetaObject::invokeMethod(host,"refreshWelcome"); return; }
@@ -546,7 +567,7 @@ bool MacApplication::prepareTabCommand() {
     return QMetaObject::invokeMethod(workspace,"commitForTabSwitch",Q_RETURN_ARG(QVariant,result)) && result.toBool();
 }
 void MacApplication::tabAction(const QString &action,qint64 target) {
-    if(action=="window") { openWelcomeWindow(); return; }
+    if(action=="window") { openWelcomeWindow(true); return; }
     if(!prepareTabCommand()) return;
     auto *current=activeWindow(); if(!current) { if(action=="new") open(); return; }
     MacDocumentWindow *selected=nullptr;
@@ -697,11 +718,17 @@ void MacApplication::moveDocument(MacDocumentWindow *document,QQuickWindow *host
 bool MacApplication::eventFilter(QObject *object,QEvent *event) {
     if(event->type()!=QEvent::ShortcutOverride && event->type()!=QEvent::KeyPress) return false;
     auto *key=static_cast<QKeyEvent *>(event);
-    const auto action=TabShortcuts::action(key->key(),key->modifiers());
-    if(action.isEmpty()) return false;
     auto *host=qobject_cast<QQuickWindow *>(object);
     if(!host) if(auto *item=qobject_cast<QQuickItem *>(object)) host=item->window();
-    if(!host || host!=activeWindow()) return false;
+    if(host && host==activeWindow() && host->property("welcomeVisible").toBool() &&
+       host->property("welcomeReturnDocumentId").toLongLong()>0 && key->key()==Qt::Key_Escape &&
+       key->modifiers()==Qt::NoModifier) {
+        event->accept();
+        if(event->type()==QEvent::KeyPress) dismissWelcomeWindow(host->property("documentTabId").toLongLong());
+        return true;
+    }
+    const auto action=TabShortcuts::action(key->key(),key->modifiers());
+    if(action.isEmpty() || !host || host!=activeWindow()) return false;
     event->accept();
     if(event->type()==QEvent::ShortcutOverride) return true;
     if(key->isAutoRepeat() && action!="next" && action!="previous") return true;

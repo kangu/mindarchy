@@ -568,17 +568,38 @@ void installMacHelpMenu(QWindow *owner, std::function<void()> showHandoffSetting
     OMMHelpTarget *target=[[OMMHelpTarget alloc] init];
     target->handoffSettings=std::move(showHandoffSettings);
     NSMenuItem *about=[[[NSMenuItem alloc] initWithTitle:@"About Mindarchy" action:@selector(showAbout:) keyEquivalent:@""] autorelease];
-    about.target=target; [menu addItem:about]; [menu addItem:NSMenuItem.separatorItem];
+    about.target=target;
+    NSMenu *main=NSApp.mainMenu;
+    if(!main) { main=[[[NSMenu alloc] initWithTitle:@"Mindarchy"] autorelease]; NSApp.mainMenu=main; }
+    NSMenuItem *applicationRoot=[main itemWithTitle:@"Mindarchy"];
+    if(!applicationRoot) {
+        applicationRoot=[[[NSMenuItem alloc] initWithTitle:@"Mindarchy" action:nil keyEquivalent:@""] autorelease];
+        applicationRoot.submenu=[[[NSMenu alloc] initWithTitle:@"Mindarchy"] autorelease];
+        [main insertItem:applicationRoot atIndex:0];
+    }
+    NSMenu *applicationMenu=applicationRoot.submenu;
+    if(!applicationMenu) {
+        applicationMenu=[[[NSMenu alloc] initWithTitle:@"Mindarchy"] autorelease];
+        applicationRoot.submenu=applicationMenu;
+    }
+    [applicationMenu insertItem:about atIndex:0];
+    NSMenuItem *aboutSeparator=[NSMenuItem.separatorItem retain];
+    [applicationMenu insertItem:aboutSeparator atIndex:1];
+    [aboutSeparator release];
+    [menu addItem:NSMenuItem.separatorItem];
     NSMenuItem *item=[[[NSMenuItem alloc] initWithTitle:@"Keyboard Shortcuts…" action:@selector(showShortcuts:) keyEquivalent:@""] autorelease];
     item.target=target; [menu addItem:item]; root.submenu=menu;
     if (target->handoffSettings) {
         NSMenuItem *handoff=[[[NSMenuItem alloc] initWithTitle:@"Coding Agent Handoff…" action:@selector(showHandoffSettings:) keyEquivalent:@""] autorelease];
         handoff.target=target; [menu addItem:NSMenuItem.separatorItem]; [menu addItem:handoff];
     }
-    [NSApp.mainMenu addItem:root]; NSApp.helpMenu=menu;
-    QObject::connect(owner,&QObject::destroyed,[target,root,menu] {
+    [main addItem:root]; NSApp.helpMenu=menu;
+    QObject::connect(owner,&QObject::destroyed,[target,root,menu,about,aboutSeparator,applicationMenu] {
         if(NSApp.helpMenu==menu) NSApp.helpMenu=nil;
-        [NSApp.mainMenu removeItem:root]; [target release];
+        [NSApp.mainMenu removeItem:root];
+        [applicationMenu removeItem:about];
+        [applicationMenu removeItem:aboutSeparator];
+        [target release];
     });
 }
 

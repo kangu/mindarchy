@@ -8,6 +8,7 @@
 #include "engine.h"
 #include "drawing.h"
 #include <QQuickWindow>
+#include <QNativeGestureEvent>
 #include <QWheelEvent>
 #include <QMouseEvent>
 #include <QPointingDevice>
@@ -377,6 +378,44 @@ class CanvasTest : public QObject {
             }
         }
     }
+    void creationHandleFadesInAndOutAtItsLastPosition() {
+        Engine engine(nullptr, Engine::InitialContent::Blank);
+        QQuickWindow window; window.resize(1000,700);
+        auto *canvas = new MindCanvas(window.contentItem());
+        canvas->setSize({1000,700}); canvas->setEngine(&engine); canvas->fit(); window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+
+        const QPoint nodeCenter = canvas->mapFromWorld(engine.nodes().value(1).rect.center()).toPoint();
+        QTest::mouseMove(&window, nodeCenter);
+        QTRY_COMPARE(canvas->hoveredId(), 1);
+        QTRY_COMPARE(canvas->property("creationHandleOpacity").toReal(), 1.0);
+        const QRectF handlePosition = canvas->property("creationHandleVisualRect").toRectF();
+        QVERIFY(!handlePosition.isEmpty());
+
+        QTest::mouseMove(&window, QPoint(2,2));
+        QTRY_COMPARE(canvas->hoveredId(), -1);
+        QTRY_VERIFY_WITH_TIMEOUT(canvas->property("creationHandleOpacity").toReal() > 0.0 &&
+                                 canvas->property("creationHandleOpacity").toReal() < 1.0, 100);
+        QCOMPARE(canvas->property("creationHandleVisualRect").toRectF(), handlePosition);
+        QTRY_COMPARE_WITH_TIMEOUT(canvas->property("creationHandleOpacity").toReal(), 0.0, 500);
+    }
+    void creationHandleTracksNodeDuringTrackpadPan() {
+        Engine engine(nullptr, Engine::InitialContent::Blank);
+        MindCanvas canvas; canvas.setSize({1000,700}); canvas.setEngine(&engine);
+        canvas.m_hovered = 1; canvas.refresh();
+        const QRectF before = canvas.creationHandleVisualRect();
+        QVERIFY(!before.isEmpty());
+
+        QPointingDevice touchpad("Handle test touchpad", 43, QInputDevice::DeviceType::TouchPad,
+            QPointingDevice::PointerType::Finger, QInputDevice::Capability::Position, 5, 0);
+        QWheelEvent pan({500,350}, {500,350}, {36,-22}, {}, Qt::NoButton, Qt::NoModifier,
+            Qt::ScrollUpdate, false, Qt::MouseEventNotSynthesized, &touchpad);
+        canvas.wheelEvent(&pan);
+        QVERIFY(pan.isAccepted());
+
+        const QRectF after = canvas.creationHandleVisualRect();
+        QCOMPARE(after.topLeft(), before.topLeft() + QPointF(36, -22));
+    }
     void creationPreviewRenders() {
         Engine engine(nullptr,Engine::InitialContent::Blank);
         QQuickWindow window; window.resize(1000,700);
@@ -718,6 +757,83 @@ class CanvasTest : public QObject {
         QVERIFY(canvas.zoom() > oldZoom);
         QVERIFY(QLineF(before, canvas.mapToWorld(p)).length() < 0.00001);
     }
+    void nativePinchZoomAnchorsAtFocalPoint() {
+        MindCanvas canvas; canvas.setSize({900, 600});
+        const QPointF focal(317, 241);
+        const QPointF worldBefore = canvas.mapToWorld(focal);
+        const double zoomBefore = canvas.zoom();
+
+        canvas.applyGestureUpdate(focal, 1.35);
+
+        QVERIFY(canvas.zoom() > zoomBefore);
+        QVERIFY(QLineF(worldBefore, canvas.mapToWorld(focal)).length() < 0.00001);
+    }
+    void nativePinchZoomClampsToExistingBounds() {
+        MindCanvas canvas; canvas.setSize({900, 600});
+        const QPointF focal(317, 241);
+        QVERIFY(canvas.restoreView(3.8, {0, 0}));
+        canvas.applyGestureUpdate(focal, 2.0);
+        QCOMPARE(canvas.zoom(), 4.0);
+        QVERIFY(canvas.restoreView(.00002, {0, 0}));
+        canvas.applyGestureUpdate(focal, .1);
+        QCOMPARE(canvas.zoom(), .00001);
+    }
+    void gestureUpdateAppliesPanAndZoomTogether() {
+        MindCanvas canvas; canvas.setSize({900, 600});
+        QVERIFY(canvas.restoreView(1.2, {35, -20}));
+        const QPointF focal(317, 241);
+        const QPointF worldBefore = canvas.mapToWorld(focal);
+        const QPointF panDelta(20, -12);
+
+        canvas.applyGestureUpdate(focal, 1.4, panDelta);
+
+        QVERIFY(std::abs(canvas.zoom() - 1.68) < 0.00001);
+        QVERIFY(QLineF(focal + panDelta, canvas.mapFromWorld(worldBefore)).length() < 0.00001);
+    }
+    void gestureUpdateIgnoresInvalidScale() {
+        MindCanvas canvas; canvas.setSize({900, 600});
+        canvas.panBy(45, -27);
+        const QPointF panBefore = canvas.m_pan;
+        const double zoomBefore = canvas.zoom();
+        for (const qreal factor : {0.0, -1.0,
+                std::numeric_limits<qreal>::quiet_NaN(),
+                std::numeric_limits<qreal>::infinity()}) {
+            canvas.applyGestureUpdate({317, 241}, factor, {80, 60});
+            QCOMPARE(canvas.zoom(), zoomBefore);
+            QCOMPARE(canvas.m_pan, panBefore);
+        }
+    }
+    void nativeGestureUsesCanvasLocalFocalPoint() {
+        QQuickWindow window; window.resize(900, 600);
+        auto *canvas = new MindCanvas(window.contentItem());
+        canvas->setPosition({80, 60}); canvas->setSize({700, 450});
+        window.show();
+        const QPointF windowFocal(330, 260);
+        const QPointF canvasFocal = canvas->mapFromScene(windowFocal);
+        const QPointF worldBefore = canvas->mapToWorld(canvasFocal);
+        const auto *device = QPointingDevice::primaryPointingDevice();
+        QNativeGestureEvent event(Qt::ZoomNativeGesture, device, 2, windowFocal,
+                                  windowFocal, windowFocal, .25, {}, 1);
+
+        QCoreApplication::sendEvent(&window, &event);
+
+        QVERIFY(canvas->zoom() > 1.0);
+        QVERIFY(std::abs(canvas->zoom() - 1.25) < 0.00001);
+        QVERIFY(QLineF(worldBefore, canvas->mapToWorld(canvasFocal)).length() < 0.00001);
+    }
+    void fittingFreshBlankMapCentersItsRootForDifferentCanvasSizes() {
+        for (const QSize size : {QSize(600, 480), QSize(1380, 740)}) {
+            Engine engine(nullptr, Engine::InitialContent::Blank);
+            MindCanvas canvas; canvas.setSize(size); canvas.setEngine(&engine);
+
+            canvas.fit();
+
+            const QPointF rootCenter = canvas.mapFromWorld(engine.nodes().value(1).rect.center());
+            QVERIFY(qAbs(rootCenter.x() - canvas.width() / 2) < 1.0);
+            QVERIFY2(qAbs(rootCenter.y() - canvas.height() / 2) < 1.0,
+                     qPrintable(QString("root y=%1 canvas center y=%2").arg(rootCenter.y()).arg(canvas.height()/2)));
+        }
+    }
     void keyboardModes() {
         Engine engine;
         QQuickWindow window;
@@ -737,6 +853,29 @@ class CanvasTest : public QObject {
         QTest::keyClick(&window, Qt::Key_Return);
         QCOMPARE(engine.nodeCount(), count + 1);
         QVERIFY(canvas->editing());
+    }
+    void sentenceSplitShortcutWorksWithControlAndMeta() {
+        Engine engine(nullptr, Engine::InitialContent::Blank);
+        engine.addChild();
+        const int selected = engine.selectedId();
+        QVERIFY(engine.setText(selected, QStringLiteral("First sentence. Second sentence?")));
+        engine.select(selected);
+        QQuickWindow window;
+        window.resize(900, 600);
+        auto *canvas = new MindCanvas(window.contentItem());
+        canvas->setSize({900, 600});
+        canvas->setEngine(&engine);
+        window.show();
+        canvas->forceActiveFocus();
+
+        QTest::keyClick(&window, Qt::Key_J, Qt::ControlModifier | Qt::ShiftModifier);
+        QCOMPARE(engine.nodeCount(), 3);
+        QCOMPARE(engine.nodes().value(selected).text, QStringLiteral("First sentence."));
+        engine.undo();
+        QCOMPARE(engine.nodeCount(), 2);
+        canvas->forceActiveFocus();
+        QTest::keyClick(&window, Qt::Key_J, Qt::MetaModifier | Qt::ShiftModifier);
+        QCOMPARE(engine.nodeCount(), 3);
     }
     void dragManualIsOneUndoableChange() {
         Engine engine;

@@ -112,7 +112,7 @@ int main(int argc, char **argv) {
     installMacFileMenu(&window,[&](QString command,QString path) { fileCommand=command; chosenPath=path; if(command=="clear") recentFiles.clear(); },[&] {return recentFiles;});
     NSMenu *fileMenu=[NSApp.mainMenu itemWithTitle:@"File"].submenu;
     if(!fileMenu || fileMenu.numberOfItems!=7) return 24;
-    for(NSString *title in @[@"New",@"Open…",@"Save",@"Close Tab"]) {
+    for(NSString *title in @[@"New Map…",@"Open…",@"Save",@"Close Tab"]) {
         NSMenuItem *item=[fileMenu itemWithTitle:title]; if(!item || !item.keyEquivalent.length) return 25;
         fileCommand.clear(); [NSApp sendAction:item.action to:item.target from:item]; if(fileCommand.isEmpty()) return 26;
     }
@@ -127,9 +127,12 @@ int main(int argc, char **argv) {
     fprintf(stdout,"File menu: standard commands, recent-file dispatch, unavailable items, and Clear Menu verified.\n");
     installMacHelpMenu(&window);
     NSMenu *help=NSApp.helpMenu;
-    NSMenuItem *about=[help itemWithTitle:@"About Mindarchy"];
+    NSMenu *applicationMenu=[NSApp.mainMenu itemWithTitle:@"Mindarchy"].submenu;
+    NSMenuItem *about=[applicationMenu itemWithTitle:@"About Mindarchy"];
     NSMenuItem *shortcuts=[help itemWithTitle:@"Keyboard Shortcuts…"];
-    if(!about || !shortcuts || ![NSApp.mainMenu itemWithTitle:@"Help"]) return 15;
+    if(!applicationMenu || !about || [help itemWithTitle:@"About Mindarchy"] || !shortcuts ||
+       ![NSApp.mainMenu itemWithTitle:@"Help"] || applicationMenu.itemArray.firstObject!=about ||
+       !applicationMenu.itemArray[1].isSeparatorItem) return 15;
     [NSApp sendAction:about.action to:about.target from:about];
     app.processEvents();
     NSWindow *aboutWindow=nil;

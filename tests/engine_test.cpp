@@ -27,6 +27,62 @@ public slots:
 class EngineTest : public QObject {
     Q_OBJECT
   private slots:
+    void splitSelectedNodeIntoSentenceSiblingsIsAtomicAndKeepsChildren() {
+        Engine engine(nullptr, Engine::InitialContent::Blank);
+        engine.addChild();
+        const int original = engine.selectedId();
+        QVERIFY(engine.setText(original, QStringLiteral("First thought. Second thought? Third thought!")));
+        QCOMPARE(engine.selectedSentenceCount(), 3);
+        engine.addChild();
+        const int child = engine.selectedId();
+        QVERIFY(engine.setText(child, QStringLiteral("Keep this child")));
+        engine.select(original);
+
+        QSignalSpy splitUpdates(&engine, &Engine::changed);
+        bool split = false;
+        QVERIFY(QMetaObject::invokeMethod(&engine, "splitSelectedIntoSentences",
+                                          Q_RETURN_ARG(bool, split)));
+        QVERIFY(split);
+        QCOMPARE(engine.nodes().value(original).text, QStringLiteral("First thought."));
+        QCOMPARE(engine.nodes().value(1).children, QVector<int>({original, original + 2, original + 3}));
+        QCOMPARE(engine.nodes().value(original).children, QVector<int>({child}));
+        QCOMPARE(engine.nodes().value(original + 2).text, QStringLiteral("Second thought?"));
+        QCOMPARE(engine.nodes().value(original + 3).text, QStringLiteral("Third thought!"));
+        QCOMPARE(engine.selectedId(), original);
+        QCOMPARE(splitUpdates.count(), 1);
+
+        engine.undo();
+        QCOMPARE(engine.nodeCount(), 3);
+        QCOMPARE(engine.nodes().value(original).text, QStringLiteral("First thought. Second thought? Third thought!"));
+        QCOMPARE(engine.nodes().value(original).children, QVector<int>({child}));
+    }
+    void singleSentenceDoesNotOfferOrApplySplit() {
+        Engine engine(nullptr, Engine::InitialContent::Blank);
+        QVERIFY(engine.setText(1, QStringLiteral("One complete thought.")));
+        QCOMPARE(engine.selectedSentenceCount(), 1);
+        QVERIFY(!engine.splitSelectedIntoSentences());
+        QCOMPARE(engine.nodeCount(), 1);
+        QCOMPARE(engine.selectedText(), QStringLiteral("One complete thought."));
+    }
+    void splittingManuallyPlacedNodeKeepsExistingMapPositions() {
+        Engine engine(nullptr, Engine::InitialContent::Blank);
+        engine.setManual(true);
+        engine.addChild();
+        const int original = engine.selectedId();
+        QVERIFY(engine.setText(original, QStringLiteral("First thought. Second thought?")));
+        engine.select(1);
+        engine.addChild();
+        const int neighbor = engine.selectedId();
+        engine.select(original);
+        QHash<int, QPointF> before;
+        for (int id : engine.visibleIds()) before.insert(id, engine.nodes().value(id).rect.center());
+
+        QVERIFY(engine.splitSelectedIntoSentences());
+        for (auto it = before.cbegin(); it != before.cend(); ++it)
+            QCOMPARE(engine.nodes().value(it.key()).rect.center(), it.value());
+        QCOMPARE(engine.nodes().value(1).children, QVector<int>({original, original + 2, neighbor}));
+    }
+
     void welcomeTemplatesCreateEditableExpectedGraphs() {
         Engine client(nullptr, Engine::InitialContent::Blank);
         QSignalSpy clientChanged(&client, &Engine::changed);

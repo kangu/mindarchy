@@ -5,6 +5,7 @@
 #include "drawing.h"
 using namespace MapDrawing;
 #include <QAbstractTextDocumentLayout>
+#include <QClipboard>
 #include <QGuiApplication>
 #include <QKeyEvent>
 #include <QMouseEvent>
@@ -13,6 +14,7 @@ using namespace MapDrawing;
 #include <QQuickItemGrabResult>
 #include <QQuickTextDocument>
 #include <QQuickWindow>
+#include <QNativeGestureEvent>
 #include <QSGGeometryNode>
 #include <QSGRendererInterface>
 #include <QSGSimpleTextureNode>
@@ -136,10 +138,10 @@ void shapeOutline(QVector<Vertex> &vertices, QRectF rect, const NodeAppearance &
         triangle(vertices, inner[i], outer[j], inner[j], color);
     }
 }
-void themedShape(QVector<Vertex> &vertices, QRectF rect, const NodeAppearance &style, qreal detail) {
+void themedShape(QVector<Vertex> &vertices, QRectF rect, const NodeAppearance &style, qreal detail, bool trunked = false) {
     if(style.shape == NodeShape::Embedded) return;
     if (style.shape == NodeShape::Underline) {
-        strokePath(vertices, QPolygonF{rect.bottomLeft(), rect.bottomRight()}, style.branchWidth,style.branch,style.branchStroke);
+        if(!trunked) strokePath(vertices, QPolygonF{rect.bottomLeft(), rect.bottomRight()}, style.branchWidth,style.branch,style.branchStroke);
         return;
     }
     const QPolygonF polygon=shapePolygon(rect,style.shape,style.radius,detail);
@@ -181,11 +183,32 @@ MindCanvas::MindCanvas(QQuickItem *p) : QQuickItem(p) {
     setAcceptHoverEvents(true);
     setFocus(true);
     setClip(true);
+    connect(this, &QQuickItem::windowChanged, this, [this](QQuickWindow *next) {
+        if (m_nativeGestureFilterInstalled && m_gestureWindow)
+            m_gestureWindow->removeEventFilter(this);
+        m_nativeGestureFilterInstalled = false;
+#ifdef Q_OS_WIN
+        m_windowsTouchpadInput.detach();
+#endif
+        m_gestureWindow = next;
+        updateGestureInput();
+    });
+    connect(this, &QQuickItem::visibleChanged, this, &MindCanvas::updateGestureInput);
+    m_gestureWindow = window();
+    updateGestureInput();
     m_focusAnimation.setDuration(650);
     m_focusAnimation.setEasingCurve(QEasingCurve::InOutCubic);
     connect(&m_focusAnimation,&QVariantAnimation::finished,this,[this] {
         m_focusReturning=false;
         refresh();
+    });
+    m_creationHandleAnimation.setDuration(110);
+    m_creationHandleAnimation.setEasingCurve(QEasingCurve::OutCubic);
+    connect(&m_creationHandleAnimation, &QVariantAnimation::valueChanged, this, [this](const QVariant &value) {
+        m_creationHandleOpacity = value.toReal();
+        ++m_geometryRevision;
+        emit creationHandleOpacityChanged();
+        update();
     });
     m_metricsTimer.setInterval(400);
     connect(&m_metricsTimer, &QTimer::timeout, this, [this] { emit metricsChanged(); });
@@ -200,6 +223,31 @@ MindCanvas::MindCanvas(QQuickItem *p) : QQuickItem(p) {
         }
         refresh();
     });
+}
+MindCanvas::~MindCanvas() {
+#ifdef Q_OS_WIN
+    m_windowsTouchpadInput.detach();
+#endif
+}
+void MindCanvas::updateGestureInput() {
+    if (m_nativeGestureFilterInstalled && m_gestureWindow)
+        m_gestureWindow->removeEventFilter(this);
+    m_nativeGestureFilterInstalled = false;
+#ifdef Q_OS_WIN
+    m_windowsTouchpadInput.detach();
+#endif
+    if (!isVisible() || !m_gestureWindow) return;
+    m_gestureWindow->installEventFilter(this);
+    m_nativeGestureFilterInstalled = true;
+#ifdef Q_OS_WIN
+    QPointer<QQuickWindow> targetWindow = m_gestureWindow;
+    m_windowsTouchpadInput.attach(targetWindow,
+        [this, targetWindow](QPointF global, qreal factor, QPointF pan) {
+            if (!targetWindow || m_imageResizeHandle >= 0) return;
+            const QPointF windowPoint = targetWindow->mapFromGlobal(global.toPoint());
+            applyGestureUpdate(mapFromScene(windowPoint), factor, pan);
+        });
+#endif
 }
 void MindCanvas::setEngine(Engine *e) {
     if (m_engine == e)
@@ -341,9 +389,33 @@ QVariantList MindCanvas::codingSessionIndicators() const {
     }
     return indicators;
 }
+QRectF MindCanvas::selectedNodeActionRect() const {
+    if (!m_engine || m_engine->selectedIds().size() != 1 || m_engine->selectedKind() != "text")
+        return {};
+    const int id = m_engine->selectedId();
+    if (!m_target.contains(id) || !focusIncludes(id)) return {};
+    const QRectF world = displayRect(id);
+    return QRectF(mapFromWorld(world.topLeft()), world.size() * m_zoom);
+}
 void MindCanvas::refresh() {
     ++m_geometryRevision;
     m_canvasColor = m_engine ? m_engine->canvasColor() : QColor("#111920");
+    const QRectF activeHandle = creationHandleRect();
+    if (!activeHandle.isEmpty()) {
+        m_creationHandleVisualRect = activeHandle;
+        m_creationHandleVisualParent = m_creatingParent >= 0 ? m_creatingParent : m_hovered;
+    }
+    const qreal targetHandleOpacity = activeHandle.isEmpty() ? 0. : 1.;
+    const bool animationRunning = m_creationHandleAnimation.state() == QAbstractAnimation::Running;
+    const bool targetChanged = animationRunning
+        ? !qFuzzyCompare(m_creationHandleAnimation.endValue().toReal() + 1., targetHandleOpacity + 1.)
+        : !qFuzzyCompare(m_creationHandleOpacity + 1., targetHandleOpacity + 1.);
+    if (targetChanged) {
+        m_creationHandleAnimation.stop();
+        m_creationHandleAnimation.setStartValue(m_creationHandleOpacity);
+        m_creationHandleAnimation.setEndValue(targetHandleOpacity);
+        m_creationHandleAnimation.start();
+    }
     m_draw.clear();
     m_edges.clear();
     QSet<int> cachedBranches;
@@ -363,6 +435,24 @@ void MindCanvas::refresh() {
     constexpr qsizetype LabelBudget = 64 * 1024 * 1024;
     int bucket = std::clamp(int(std::ceil(std::log2(std::max(1., m_zoom*dpr))*2)), 0, 12);
     double rasterScale = std::pow(2., bucket/2.);
+    QHash<int,int> reachBelow;
+    for(auto it=nodes.cbegin(); it!=nodes.cend(); ++it) {
+        int id=it.key(), guard=0;
+        while(nodes.contains(id) && guard++<64) {
+            if(reachBelow.contains(id)) break;
+            int next=-1, nextReach=0;
+            for(int child:nodes[id].children) if(nodes.contains(child)) {
+                const int childReach=reachBelow.value(child,-1);
+                if(childReach<0) { next=child; break; }
+                nextReach=std::max(nextReach,1+childReach);
+            }
+            if(next>=0) { id=next; continue; }
+            reachBelow.insert(id,nextReach);
+            id=nodes[id].parent;
+            if(id<0) break;
+            nextReach=0;
+        }
+    }
     for (int id : m_engine->visibleIds()) {
         const auto &n = nodes[id];
         QRectF r = displayRect(id);
@@ -389,6 +479,12 @@ void MindCanvas::refresh() {
                 if (!compact && m_engine->appearance(n.parent).shape == NodeShape::Underline)
                     a.setY(parent.bottom());
             }
+            if(artisticBranch(m_engine->branchStyle())) {
+                if(m_engine->appearance(n.parent).shape==NodeShape::Underline)
+                    a=seatOnTrunk(a,parent,vertical);
+                if(appearance.shape==NodeShape::Underline)
+                    b=seatOnTrunk(b,r,false);
+            }
             if (QRectF(a, b).normalized().adjusted(-24, -24, 24, 24).intersects(viewport)) {
                 Edge edge{a, b, color, m_engine->branchStyle() == "Angular" || compact,
                           vertical || compact, appearance.branchWidth, appearance.branchStroke};
@@ -396,14 +492,16 @@ void MindCanvas::refresh() {
                     cachedBranches.insert(id);
                     auto &cached=m_branchCache[id];
                     const bool detailed=m_zoom>=.48;
+                    const int parentReach=reachBelow.value(n.parent), childReach=reachBelow.value(id);
                     if(cached.a!=a || cached.b!=b || cached.style!=m_engine->branchStyle() ||
                        cached.tint!=appearance.branch || cached.background!=m_canvasColor ||
-                       cached.width!=appearance.branchWidth || cached.depth!=n.depth ||
+                       cached.width!=appearance.branchWidth || cached.depth!=parentReach ||
+                       cached.endReach!=childReach ||
                        cached.vertical!=(vertical || compact) || cached.detailed!=detailed) {
                         cached={a,b,m_engine->branchStyle(),appearance.branch,m_canvasColor,
-                            appearance.branchWidth,n.depth,vertical || compact,detailed,
+                            appearance.branchWidth,parentReach,childReach,vertical || compact,detailed,
                             branchGeometry(a,b,m_engine->branchStyle(),vertical || compact,
-                                appearance.branch,m_canvasColor,appearance.branchWidth,n.depth,quint32(id),m_zoom)};
+                                appearance.branch,m_canvasColor,appearance.branchWidth,parentReach,quint32(id),m_zoom,childReach)};
                     }
                     edge.artistic=cached.geometry;
                 }
@@ -417,8 +515,12 @@ void MindCanvas::refresh() {
         if (!r.intersects(viewport))
             continue;
         const qreal taskOpacity = taskProgress(id);
+        QVector<BranchStroke> trunk;
+        if(appearance.shape==NodeShape::Underline && artisticBranch(m_engine->branchStyle()) && appearance.branchWidth>0)
+            trunk=trunkGeometry(r.bottomLeft(),r.bottomRight(),m_engine->branchStyle(),appearance.branch,m_canvasColor,
+                                appearance.branchWidth,reachBelow.value(id),quint32(id),m_zoom);
         m_draw.append({id, r, color, appearance, selected.contains(id) || m_marqueeHits.contains(id), n.folded, taskOpacity > 0, n.checked,
-            m_engine->manual() && m_engine->layout()=="Horizontal" && r.center().x()<displayRect(1).center().x(), !focusIncludes(id), taskOpacity, n.taskChildren>0 ? qreal(n.completedTaskChildren)/n.taskChildren : -1});
+            m_engine->manual() && m_engine->layout()=="Horizontal" && r.center().x()<displayRect(1).center().x(), !focusIncludes(id), taskOpacity, n.taskChildren>0 ? qreal(n.completedTaskChildren)/n.taskChildren : -1, trunk});
         if ((m_zoom < .28 || editingId() == id) && n.image.empty())
             continue;
         // Task conversion changes padding, not the text's wrapping width.
@@ -570,8 +672,11 @@ QSGNode *MindCanvas::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
             painter.setPen(n.appearance.borderWidth>0 ? QPen(n.appearance.border,n.appearance.borderWidth,n.appearance.borderStyle) : QPen(Qt::NoPen));
             painter.setBrush(n.appearance.fill);
             if(n.appearance.shape==NodeShape::Underline) {
-                painter.setPen(QPen(n.appearance.branch,n.appearance.branchWidth,n.appearance.branchStroke));
-                if(n.appearance.branchWidth>0) painter.drawLine(n.rect.bottomLeft(),n.rect.bottomRight());
+                if(!n.trunk.isEmpty()) paintBranches(painter,n.trunk);
+                else {
+                    painter.setPen(QPen(n.appearance.branch,n.appearance.branchWidth,n.appearance.branchStroke));
+                    if(n.appearance.branchWidth>0) painter.drawLine(n.rect.bottomLeft(),n.rect.bottomRight());
+                }
             } else if(n.appearance.shape!=NodeShape::Embedded) painter.drawPolygon(shapePolygon(n.rect,n.appearance.shape,n.appearance.radius,m_zoom*window()->effectiveDevicePixelRatio()));
             if(m_zoom > .28 && n.task) {
                 const QRectF check(contentRect(n.id,n.rect).left()+8,contentRect(n.id,n.rect).center().y()-5,10,10);
@@ -601,9 +706,12 @@ QSGNode *MindCanvas::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
             painter.setBrush(Qt::NoBrush);
             painter.drawRect(m_marqueeRect);
         }
-        const auto handle=creationHandleRect();
-        if(!handle.isEmpty()) {
-            const int id=m_creatingParent>=0 ? m_creatingParent : m_hovered;
+        const auto handle=m_creationHandleVisualRect;
+        if(!handle.isEmpty() && m_creationHandleOpacity>0 && m_engine &&
+           m_engine->nodes().contains(m_creationHandleVisualParent)) {
+            painter.save();
+            painter.setOpacity(m_creationHandleOpacity);
+            const int id=m_creationHandleVisualParent;
             QColor branch=m_engine->appearance(id).branch;
             QColor shadow=QColor::fromRgbF(branch.redF()*.45+m_canvasColor.redF()*.55,
                 branch.greenF()*.45+m_canvasColor.greenF()*.55,branch.blueF()*.45+m_canvasColor.blueF()*.55);
@@ -616,6 +724,7 @@ QSGNode *MindCanvas::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
             painter.setPen(QPen(m_canvasColor,2/m_zoom,Qt::SolidLine,Qt::RoundCap));
             painter.drawLine(center-QPointF(5/m_zoom,0),center+QPointF(5/m_zoom,0));
             painter.drawLine(center-QPointF(0,5/m_zoom),center+QPointF(0,5/m_zoom));
+            painter.restore();
         }
         painter.end();
         auto *node = static_cast<QSGSimpleTextureNode *>(old);
@@ -667,7 +776,10 @@ QSGNode *MindCanvas::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
             box(vertices, n.rect.adjusted(-2,-2,2,2), QColor("#ACA4DC"), 9);
         if(!shapedOutline && (n.selected || n.id == m_hovered))
             box(vertices,n.rect.adjusted(-1,-1,1,1),m_canvasColor,8);
-        themedShape(vertices,n.rect,style,m_zoom*window()->effectiveDevicePixelRatio());
+        if(!n.trunk.isEmpty())
+            for(const auto &stroke:n.trunk)
+                for(const auto &point:branchTriangles(stroke)) vertex(vertices,point,stroke.color);
+        themedShape(vertices,n.rect,style,m_zoom*window()->effectiveDevicePixelRatio(),!n.trunk.isEmpty());
         if (m_zoom > .28 && n.task) {
             QRectF check(contentRect(n.id,n.rect).left() + 8, contentRect(n.id,n.rect).center().y() - 5, 10, 10);
             if (n.id == m_hoveredTask && !m_dragging && !m_panning) {
@@ -740,19 +852,25 @@ QSGNode *MindCanvas::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
         line(vertices, r.bottomRight(), r.bottomLeft(), 1. / m_zoom, c);
         line(vertices, r.bottomLeft(), r.topLeft(), 1. / m_zoom, c);
     }
-    const auto handle=creationHandleRect();
-    if(!handle.isEmpty()) {
-        const int id=m_creatingParent>=0 ? m_creatingParent : m_hovered;
+    const auto handle=m_creationHandleVisualRect;
+    if(!handle.isEmpty() && m_creationHandleOpacity>0 && m_engine &&
+       m_engine->nodes().contains(m_creationHandleVisualParent)) {
+        const qreal opacity=m_creationHandleOpacity;
+        auto withOpacity=[opacity](QColor color) {
+            color.setAlphaF(color.alphaF()*opacity);
+            return color;
+        };
+        const int id=m_creationHandleVisualParent;
         const auto style=m_engine->appearance(id);
         const auto branch=style.branch;
         const QColor shadow=QColor::fromRgbF(branch.redF()*.45+m_canvasColor.redF()*.55,
             branch.greenF()*.45+m_canvasColor.greenF()*.55,branch.blueF()*.45+m_canvasColor.blueF()*.55);
         const auto center=mapToWorld(handle.center());
-        if(m_creationDragged) strokePath(vertices,creationPreview(),2/m_zoom,shadow,Qt::SolidLine);
-        else line(vertices,creationAnchor(id),center,2/m_zoom,shadow);
-        box(vertices,QRectF(center-QPointF(12/m_zoom,12/m_zoom),QSizeF(24/m_zoom,24/m_zoom)),creationHandleColor(),12/m_zoom);
-        line(vertices,center-QPointF(5/m_zoom,0),center+QPointF(5/m_zoom,0),2/m_zoom,m_canvasColor);
-        line(vertices,center-QPointF(0,5/m_zoom),center+QPointF(0,5/m_zoom),2/m_zoom,m_canvasColor);
+        if(m_creationDragged) strokePath(vertices,creationPreview(),2/m_zoom,withOpacity(shadow),Qt::SolidLine);
+        else line(vertices,creationAnchor(id),center,2/m_zoom,withOpacity(shadow));
+        box(vertices,QRectF(center-QPointF(12/m_zoom,12/m_zoom),QSizeF(24/m_zoom,24/m_zoom)),withOpacity(creationHandleColor()),12/m_zoom);
+        line(vertices,center-QPointF(5/m_zoom,0),center+QPointF(5/m_zoom,0),2/m_zoom,withOpacity(m_canvasColor));
+        line(vertices,center-QPointF(0,5/m_zoom),center+QPointF(0,5/m_zoom),2/m_zoom,withOpacity(m_canvasColor));
     }
     auto *g = scene->shapes->geometry();
     g->allocate(vertices.size());
@@ -807,6 +925,31 @@ void MindCanvas::zoomAt(QPointF p, double factor) {
     m_pan = p - world * m_zoom;
     refresh();
 }
+void MindCanvas::applyGestureUpdate(QPointF focal, qreal zoomFactor, QPointF panDelta) {
+    if (!std::isfinite(focal.x()) || !std::isfinite(focal.y()) ||
+        !std::isfinite(panDelta.x()) || !std::isfinite(panDelta.y()) ||
+        !std::isfinite(zoomFactor) || zoomFactor <= 0)
+        return;
+    stopFocusAnimation();
+    const QPointF world = mapToWorld(focal);
+    m_zoom = std::clamp(m_zoom * zoomFactor, .00001, 4.);
+    m_pan = focal + panDelta - world * m_zoom;
+    refresh();
+}
+bool MindCanvas::eventFilter(QObject *watched, QEvent *event) {
+    if (watched == m_gestureWindow && event->type() == QEvent::NativeGesture) {
+        auto *gesture = static_cast<QNativeGestureEvent *>(event);
+        if (gesture->gestureType() == Qt::ZoomNativeGesture) {
+            const qreal factor = 1.0 + gesture->value();
+            if (m_imageResizeHandle < 0 && std::isfinite(factor) && factor > 0) {
+                applyGestureUpdate(mapFromScene(gesture->position()), factor);
+                event->accept();
+                return true;
+            }
+        }
+    }
+    return false;
+}
 void MindCanvas::zoomIn() { zoomAt({width() / 2, height() / 2}, 1.25); }
 void MindCanvas::zoomOut() { zoomAt({width() / 2, height() / 2}, .8); }
 void MindCanvas::resetZoom() { zoomAt({width() / 2, height() / 2}, 1. / m_zoom); }
@@ -830,7 +973,17 @@ void MindCanvas::fit() {
         return;
     m_zoom = std::clamp(std::min((width() - 100) / b.width(), (height() - 180) / b.height()),
                         .00001, 1.4);
-    m_pan = QPointF(width() / 2, (height() - 50) / 2) - b.center() * m_zoom;
+    const QPointF viewportCenter(width() / 2,
+        m_engine->documentPath().isEmpty() && m_engine->nodeCount() == 1
+            ? height() / 2 : (height() - 50) / 2);
+    m_pan = viewportCenter - b.center() * m_zoom;
+    refresh();
+}
+void MindCanvas::centerOnNode(int id) {
+    if (!m_engine || !m_target.contains(id) || width() < 10 || height() < 10)
+        return;
+    stopFocusAnimation();
+    m_pan = QPointF(width() / 2, height() / 2) - displayRect(id).center() * m_zoom;
     refresh();
 }
 void MindCanvas::ensureVisible(int id) {
@@ -1440,6 +1593,8 @@ void MindCanvas::keyPressEvent(QKeyEvent *e) {
                 m_imageSelected=m_engine->selectedId(); refresh(); ensureVisible(m_imageSelected);
             }
         } else if(m_engine->pasteBranches()) ensureVisible(m_engine->selectedId());
+    } else if(cmd && shift && e->key()==Qt::Key_J) {
+        m_engine->splitSelectedIntoSentences();
     } else if(cmd && !shift && e->key()==Qt::Key_L) {
         if(m_engine->selectedIds().size()==2) m_engine->connectSelection();
     } else if(cmd && shift && e->key()==Qt::Key_F) {
@@ -1534,6 +1689,49 @@ void MindCanvas::normalizeEditorSize(QObject *editor) {
     if(quickDoc && quickDoc->textDocument())
         applyMindarchyNodeSize(*quickDoc->textDocument(),m_engine->appearance(editingId()).fontSize);
 }
+void MindCanvas::pasteEditorText(QObject *editor) {
+    if(!editor || !m_engine || !editing() || m_insertingPlain) return;
+    const QString plain=QGuiApplication::clipboard()->text();
+    if(plain.isEmpty()) return;
+    auto *quickDoc=qvariant_cast<QQuickTextDocument *>(editor->property("textDocument"));
+    if(!quickDoc || !quickDoc->textDocument()) return;
+    auto *doc=quickDoc->textDocument();
+    const int start=editor->property("selectionStart").toInt();
+    const int end=editor->property("selectionEnd").toInt();
+    const int cursorPos=editor->property("cursorPosition").toInt();
+    const auto appearance=m_engine->appearance(editingId());
+    m_insertingPlain=true;
+    insertBranchPlainText(*doc, start==end ? cursorPos : start, start==end ? cursorPos : end, plain, appearance.fontSize, appearance.text);
+    m_insertingPlain=false;
+    QTextCursor placed(doc); placed.movePosition(QTextCursor::End);
+    editor->setProperty("cursorPosition", std::min(start, end)+plain.size());
+}
+void MindCanvas::attachEditorPaste(QObject *editor) {
+    QObject::disconnect(m_editorPaste);
+    if(!editor) return;
+    auto *quickDoc=qvariant_cast<QQuickTextDocument *>(editor->property("textDocument"));
+    if(!quickDoc || !quickDoc->textDocument()) return;
+    auto *doc=quickDoc->textDocument();
+    m_editorPaste=connect(doc, &QTextDocument::contentsChange, this, [this, editor, doc](int position, int, int added) {
+        if(m_insertingPlain || added<=0 || !m_engine || !editing()) return;
+        QString clip=QGuiApplication::clipboard()->text();
+        if(clip.isEmpty()) return;
+        clip.replace("\r\n", "\n"); clip.replace('\r', '\n');
+        clip.replace('\n', QChar(QChar::ParagraphSeparator));
+        if(added!=clip.size()) return;
+        QTextCursor inserted(doc);
+        inserted.setPosition(position);
+        inserted.setPosition(position+added, QTextCursor::KeepAnchor);
+        if(inserted.selectedText()!=clip) return;
+        const auto appearance=m_engine->appearance(editingId());
+        const int sample=position>0 ? position-1 : (position+added<doc->characterCount()-1 ? position+added : -1);
+        const QTextCharFormat format=mindarchyBranchFormat(*doc, appearance.fontSize, appearance.text, sample);
+        m_insertingPlain=true;
+        inserted.setCharFormat(format);
+        m_insertingPlain=false;
+        Q_UNUSED(editor);
+    });
+}
 void MindCanvas::formatText(QObject *editor, QString command) {
     if (!editor)
         return;
@@ -1563,6 +1761,15 @@ void MindCanvas::formatText(QObject *editor, QString command) {
 }
 
 void MindCanvas::refreshView() {
+    // Trackpad pans can stay inside the existing cull viewport, so they only
+    // update the scene transform. Keep the cached handle in that same screen
+    // transform; otherwise it remains pinned to its old screen coordinate
+    // while its node moves, stretching the connector between them.
+    const QRectF activeHandle = creationHandleRect();
+    if (!activeHandle.isEmpty()) {
+        m_creationHandleVisualRect = activeHandle;
+        m_creationHandleVisualParent = m_creatingParent >= 0 ? m_creatingParent : m_hovered;
+    }
     const QRectF view(mapToWorld({0, 0}), mapToWorld({width(), height()}));
     if (m_cullViewport.contains(view)) {
         emit viewChanged();

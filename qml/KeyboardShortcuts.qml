@@ -28,6 +28,7 @@ Window {
         ["Canvas", "Copy / paste branches as children", "Ctrl+C / Ctrl+V"],
         ["Images", "Copy / cut selected image; paste onto selected node", "Ctrl+C / Ctrl+X / Ctrl+V"],
         ["Canvas", "Connect two selected nodes", "Ctrl+L"],
+        ["Canvas", "Split selected node into sentence nodes", "Ctrl/Cmd+Shift+J"],
         ["Canvas", "Toggle branch Focus mode", "Ctrl+Shift+F"],
         ["Canvas", "Exit Focus and restore viewport", "Esc"],
         ["Canvas", "Navigate nodes", "Arrow keys"],

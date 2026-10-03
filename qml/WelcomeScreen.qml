@@ -24,6 +24,7 @@ FocusScope {
         if (host.welcomeErrorText) errorText = host.welcomeErrorText
     }
     function openDocument() { pickerFocus = host.activeFocusItem; picker.open() }
+    function goBack() { if (host.welcomeReturnDocumentId > 0) host.dismissWelcomeToPrevious() }
     property var pickerFocus: null
     function restorePickerFocus() { host.requestActivate(); pickerFocusTimer.restart() }
     function focusControl(item) {
@@ -59,7 +60,12 @@ FocusScope {
             if (!event.isAutoRepeat) source.clicked()
             return
         }
-        if (event.key === Qt.Key_Escape) { event.accepted = true; focusControl(blankMap); return }
+        if (event.key === Qt.Key_Escape) {
+            event.accepted = true
+            if (host.welcomeReturnDocumentId > 0) goBack()
+            else focusControl(blankMap)
+            return
+        }
         var items = controls(group)
         if (event.key === Qt.Key_Home || event.key === Qt.Key_End) {
             event.accepted = true
@@ -117,6 +123,7 @@ FocusScope {
     Timer { id: scrollFocusTimer; interval: 0; onTriggered: home.ensureVisible(home.host.activeFocusItem) }
     Timer { id: pickerFocusTimer; interval: 0; onTriggered: if (home.visible) home.focusControl(home.pickerFocus || openFile) }
     Timer { id: initialFocusTimer; interval: 0; onTriggered: home.focusControl(blankMap) }
+    Shortcut { sequence: "Escape"; enabled: home.host.welcomeReturnDocumentId > 0; onActivated: home.goBack() }
     Component.onCompleted: { refresh(); initialFocusTimer.start() }
 
     FileDialog {
@@ -158,7 +165,19 @@ FocusScope {
                 Layout.fillWidth: true; spacing: 20
                 ColumnLayout {
                     Layout.fillWidth: true; spacing: 4
-                    Label { text: "Welcome back."; color: home.ink; font.pixelSize: home.width < 720 ? 26 : 32; font.weight: Font.DemiBold; font.letterSpacing: -.8 }
+                    RowLayout {
+                        Layout.fillWidth: true; spacing: 14
+                        Label { text: "Welcome back."; color: home.ink; font.pixelSize: home.width < 720 ? 26 : 32; font.weight: Font.DemiBold; font.letterSpacing: -.8 }
+                        Item { Layout.fillWidth: true }
+                        Button {
+                            objectName: "welcomeBack"; visible: home.host.welcomeReturnDocumentId > 0
+                            text: "← Back"; Accessible.name: "Return to the previous window"
+                            focusPolicy: Qt.StrongFocus; onClicked: home.goBack()
+                            background: Rectangle { radius: 7; color: parent.hovered || parent.activeFocus ? "#263a45" : "transparent"; border.color: parent.activeFocus ? home.ink : home.line }
+                            contentItem: Text { text: parent.text; color: home.ink; font.pixelSize: 12; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                            padding: 9
+                        }
+                    }
                     Label { text: "Start something new, pick up a local map, or continue a shared one."; color: home.muted; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true }
                 }
             }
@@ -251,17 +270,29 @@ FocusScope {
                                 Keys.onPressed: function(event) { home.navigate(event, localRow, "local") }
                                 onActiveFocusChanged: if (activeFocus) home.ensureVisible(localRow)
                                 onClicked: if (map.available) home.openMap(map.path); else home.locateMissing(map.name)
-                                background: Rectangle { radius: 6; color: localRow.activeFocus || localRow.hovered ? "#263a45" : "transparent"; border.color: localRow.activeFocus ? home.ink : "transparent" }
-                                contentItem: RowLayout {
-                                    spacing: 10
+                                background: Rectangle { radius: 9; color: localRow.activeFocus || localRow.hovered ? "#1d3039" : "#14232b"; border.width: localRow.activeFocus ? 2 : 1; border.color: localRow.activeFocus ? home.ink : home.line }
+                                contentItem: ColumnLayout {
+                                    spacing: 8
+                                    Image {
+                                        objectName: "welcomeMapPreview" + localRow.index
+                                        Layout.fillWidth: true; Layout.preferredHeight: 148
+                                        source: localRow.map.available ? localRow.map.thumbnail : ""
+                                        asynchronous: true; cache: true; fillMode: Image.PreserveAspectFit; mipmap: true
+                                        Rectangle { anchors.fill: parent; z: -1; radius: 5; color: "#0d171d" }
+                                        Label {
+                                            anchors.centerIn: parent
+                                            visible: !localRow.map.available || parent.status === Image.Error
+                                            text: localRow.map.available ? "Preview unavailable" : "File unavailable"
+                                            color: home.muted; font.pixelSize: 10
+                                        }
+                                    }
                                     ColumnLayout {
                                         Layout.fillWidth: true; spacing: 2
-                                        Label { Layout.fillWidth: true; text: localRow.map.name; textFormat: Text.PlainText; color: localRow.map.available ? home.ink : home.muted; font.pixelSize: 12; elide: Text.ElideRight }
+                                        Label { objectName: "welcomeMapTitle" + localRow.index; Layout.fillWidth: true; text: localRow.map.name; textFormat: Text.PlainText; color: localRow.map.available ? home.ink : home.muted; font.pixelSize: 19; font.weight: Font.DemiBold; elide: Text.ElideRight }
                                         Label { Layout.fillWidth: true; text: localRow.map.available ? "Modified " + localRow.map.modified : "Unavailable · choose Open file to locate"; color: home.muted; font.pixelSize: 10; elide: Text.ElideRight }
                                     }
-                                    Label { text: "›"; color: home.muted; font.pixelSize: 19 }
                                 }
-                                padding: 7
+                                padding: 9
                             }
                         }
                     }
@@ -346,7 +377,7 @@ FocusScope {
                     }
                 }
             }
-            Label { text: "Tab to move between actions · Arrow keys within a section · Enter to open · Escape for a blank map"; color: home.muted; font.pixelSize: 10; wrapMode: Text.Wrap; Layout.fillWidth: true }
+            Label { text: "Tab to move between actions · Arrow keys within a section · Enter to open · " + (home.host.welcomeReturnDocumentId > 0 ? "Escape to go back" : "Escape to focus New map"); color: home.muted; font.pixelSize: 10; wrapMode: Text.Wrap; Layout.fillWidth: true }
             Item { Layout.preferredHeight: 10 }
         }
     }
