@@ -1762,9 +1762,8 @@ void MindCanvas::formatText(QObject *editor, QString command) {
 
 void MindCanvas::refreshView() {
     // Trackpad pans can stay inside the existing cull viewport, so they only
-    // update the scene transform. Keep the cached handle in that same screen
-    // transform; otherwise it remains pinned to its old screen coordinate
-    // while its node moves, stretching the connector between them.
+    // update the scene transform. Recompute the handle in that same transform
+    // so it remains attached to its node while the canvas moves.
     const QRectF activeHandle = creationHandleRect();
     if (!activeHandle.isEmpty()) {
         m_creationHandleVisualRect = activeHandle;

@@ -1,4 +1,5 @@
 #include "windowstouchpadinput.h"
+#include <QLineF>
 #include <QQuickWindow>
 #include <QtTest>
 #include <cmath>
@@ -65,7 +66,7 @@ class WindowsTouchpadInputTest final : public QObject {
         QVERIFY(!input.nativeEventFilter("windows_generic_MSG", &message, &result));
         QCOMPARE(api->registrations, 0);
     }
-    void recognizedPanAndZoomEmitOneCombinedUpdate() {
+    void translationWinsWhenWindowsReportsPanAndScaleTogether() {
         auto api = std::make_shared<FakeTouchpadApi>();
         QQuickWindow window;
         WindowsTouchpadInput input(api);
@@ -81,8 +82,46 @@ class WindowsTouchpadInputTest final : public QObject {
         QVERIFY(input.nativeEventFilter("windows_generic_MSG", &message, &result));
         QCOMPARE(updates.size(), 1);
         QCOMPARE(updates[0][0].toPointF(), QPointF(140, 90));
-        QCOMPARE(updates[0][1].toReal(), qreal(1.25));
+        QCOMPARE(updates[0][1].toReal(), qreal(1.0));
         QCOMPARE(updates[0][2].toPointF(), QPointF(12, -5));
+    }
+    void purePinchStillEmitsZoom() {
+        auto api = std::make_shared<FakeTouchpadApi>();
+        QQuickWindow window;
+        WindowsTouchpadInput input(api);
+        QVector<QVariantList> updates;
+        QVERIFY(input.attach(&window, [&](QPointF focal, qreal factor, QPointF pan) {
+            updates.append({focal, factor, pan});
+        }));
+        api->outputs = {api->manipulation(INTERACTION_FLAG_BEGIN, 140, 90, 1.0f),
+                        api->manipulation(INTERACTION_FLAG_NONE, 140, 90, 1.04f)};
+        MSG message{}; message.hwnd = reinterpret_cast<HWND>(window.winId()); message.message = WM_POINTERUPDATE;
+        message.wParam = MAKEWPARAM(7, 0);
+        qintptr result = 0;
+        QVERIFY(input.nativeEventFilter("windows_generic_MSG", &message, &result));
+        QCOMPARE(updates.size(), 1);
+        QVERIFY(std::abs(updates[0][1].toReal() - qreal(1.04)) < 1e-5);
+        QVERIFY(updates[0][2].toPointF().isNull());
+    }
+    void panIntentSuppressesLaterScaleNoiseForTheWholeGesture() {
+        auto api = std::make_shared<FakeTouchpadApi>();
+        QQuickWindow window;
+        WindowsTouchpadInput input(api);
+        QVector<QVariantList> updates;
+        QVERIFY(input.attach(&window, [&](QPointF focal, qreal factor, QPointF pan) {
+            updates.append({focal, factor, pan});
+        }));
+        api->outputs = {api->manipulation(INTERACTION_FLAG_BEGIN, 140, 90, 1.0f),
+                        api->manipulation(INTERACTION_FLAG_NONE, 140, 90, 1.01f, 0.4f, 0),
+                        api->manipulation(INTERACTION_FLAG_NONE, 140, 90, 1.01f, 0.4f, 0),
+                        api->manipulation(INTERACTION_FLAG_NONE, 140, 90, 1.2f)};
+        MSG message{}; message.hwnd = reinterpret_cast<HWND>(window.winId()); message.message = WM_POINTERUPDATE;
+        message.wParam = MAKEWPARAM(7, 0);
+        qintptr result = 0;
+        QVERIFY(input.nativeEventFilter("windows_generic_MSG", &message, &result));
+        QCOMPARE(updates.size(), 1);
+        QCOMPARE(updates[0][1].toReal(), qreal(1.0));
+        QVERIFY(QLineF(updates[0][2].toPointF(), QPointF(0.8, 0)).length() < 1e-5);
     }
     void cancelResetsPointerHistory() {
         auto api = std::make_shared<FakeTouchpadApi>();

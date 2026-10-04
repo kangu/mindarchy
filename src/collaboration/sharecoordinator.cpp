@@ -17,13 +17,30 @@
 #include <QDir>
 #include <QFile>
 #include <QJsonDocument>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QNetworkCookie>
 #include <QUuid>
 #include <QGuiApplication>
+#include <QTextDocument>
 
 namespace {
 QSet<ShareCoordinator *> shareCoordinators;
+QString plainShareTitle(const QString &text) {
+    if (!Qt::mightBeRichText(text)) return text.trimmed();
+    QTextDocument document;
+    document.setHtml(text);
+    return document.toPlainText().simplified();
+}
+QVariantList plainShareTitles(QVariantList entries) {
+    for (QVariant &entry : entries) {
+        QVariantMap map = entry.toMap();
+        for (const QString &key : {QStringLiteral("name"), QStringLiteral("title")})
+            if (map.contains(key)) map.insert(key, plainShareTitle(map.value(key).toString()));
+        entry = map;
+    }
+    return entries;
+}
 }
 
 ShareCoordinator::ShareCoordinator(Engine *engine, QObject *parent)
@@ -40,7 +57,7 @@ ShareCoordinator::ShareCoordinator(Engine *engine, ShareClient *client, ShareTra
     shareCoordinators.insert(this);
     m_bridge = new CollaborationEngineBridge(m_engine, this);
     m_transport->setDeviceId(m_deviceId);
-    QSettings deviceSettings;
+    QSettings deviceSettings(QStringLiteral("Mindarchy"), QStringLiteral("Mindarchy"));
     m_notificationDeviceId = deviceSettings.value("sharing/notificationDeviceId").toString();
     if (m_notificationDeviceId.isEmpty()) {
         m_notificationDeviceId = QUuid::createUuid().toString(QUuid::WithoutBraces);
@@ -193,14 +210,30 @@ QVariantList ShareCoordinator::presence() const { return m_presence; }
 
 QString ShareCoordinator::mapId() const { return m_mapId; }
 
-QVariantList ShareCoordinator::sharedMaps() const { return m_client->mapSummaries(); }
+QVariantList ShareCoordinator::sharedMaps() const { return plainShareTitles(m_client->mapSummaries()); }
 
 QVariantList ShareCoordinator::recentSharedMaps() const {
     if (!signedIn() && !(rememberedLogin() && reconnecting())) return {};
     const QString key = recentSharedMapsSettingsKey();
     if (key.isEmpty()) return {};
-    QSettings settings;
-    return settings.value(key).toList();
+    QSettings settings(QStringLiteral("Mindarchy"), QStringLiteral("Mindarchy"));
+    const QVariant stored = settings.value(key);
+    if (stored.metaType().id() == QMetaType::QByteArray) {
+        const QJsonDocument json = QJsonDocument::fromJson(stored.toByteArray());
+        if (json.isArray()) {
+            QVariantList entries = json.array().toVariantList();
+            for (QVariant &entry : entries) {
+                QVariantMap map = entry.toMap();
+                const QVariant opened = map.value(QStringLiteral("lastOpenedUtc"));
+                if (opened.metaType().id() == QMetaType::QString)
+                    map.insert(QStringLiteral("lastOpenedUtc"), QDateTime::fromString(opened.toString(), Qt::ISODateWithMs));
+                entry = map;
+            }
+            return plainShareTitles(entries);
+        }
+    }
+    // Accept the original QVariantList representation for existing installs.
+    return plainShareTitles(stored.toList());
 }
 
 QVariantList ShareCoordinator::unreadSharedMaps() const {
@@ -236,7 +269,7 @@ QString ShareCoordinator::recentSharedMapsAccountName() const {
     if (!accountName().isEmpty()) return accountName();
     if (!rememberedLogin() || !reconnecting()) return {};
     const QByteArray serverHash = QCryptographicHash::hash(serverUrl().toUtf8(), QCryptographicHash::Sha256).toHex();
-    QSettings settings;
+    QSettings settings(QStringLiteral("Mindarchy"), QStringLiteral("Mindarchy"));
     return settings.value(QStringLiteral("sharing/recentSharedMapsLastAccount/%1").arg(QString::fromLatin1(serverHash))).toString();
 }
 
@@ -250,14 +283,14 @@ void ShareCoordinator::recordRecentSharedMap(const QString &mapId) {
             break;
         }
     }
-    QString title = summary.value("name", summary.value("title")).toString().trimmed();
-    if (title.isEmpty()) title = m_engine->nodes().value(1).text.trimmed();
+    QString title = plainShareTitle(summary.value("name", summary.value("title")).toString());
+    if (title.isEmpty()) title = plainShareTitle(m_engine->nodes().value(1).text);
     if (title.isEmpty()) title = mapId;
     const QVariantMap item{{"serverUrl", serverUrl()}, {"accountName", accountName()}, {"mapId", mapId},
                            {"name", title}, {"owner", summary.value("owner").toString()},
                            {"role", summary.value("role", m_role).toString()},
                            {"lastOpenedUtc", QDateTime::currentDateTimeUtc()}};
-    QSettings settings;
+    QSettings settings(QStringLiteral("Mindarchy"), QStringLiteral("Mindarchy"));
     QVariantList entries = settings.value(recentSharedMapsSettingsKey()).toList();
     bool found = false;
     for (QVariant &entry : entries) {
@@ -273,7 +306,8 @@ void ShareCoordinator::recordRecentSharedMap(const QString &mapId) {
                right.toMap().value("lastOpenedUtc").toDateTime();
     });
     while (entries.size() > 15) entries.removeLast();
-    settings.setValue(recentSharedMapsSettingsKey(), entries);
+    settings.setValue(recentSharedMapsSettingsKey(),
+                      QJsonDocument(QJsonArray::fromVariantList(entries)).toJson(QJsonDocument::Compact));
     settings.sync();
     emit recentSharedMapsChanged();
 }
@@ -281,7 +315,7 @@ void ShareCoordinator::recordRecentSharedMap(const QString &mapId) {
 void ShareCoordinator::loadNotificationState() {
     const QString scope = notificationSettingsKey();
     m_notificationScope = scope;
-    QSettings settings;
+    QSettings settings(QStringLiteral("Mindarchy"), QStringLiteral("Mindarchy"));
     const QStringList known = settings.value(scope + "/known").toStringList();
     m_knownSharedMapIds = QSet<QString>(known.cbegin(), known.cend());
     const QStringList unread = settings.value(scope + "/unread").toStringList();
@@ -290,7 +324,7 @@ void ShareCoordinator::loadNotificationState() {
 
 void ShareCoordinator::saveNotificationState() {
     if (m_notificationScope.isEmpty()) return;
-    QSettings settings;
+    QSettings settings(QStringLiteral("Mindarchy"), QStringLiteral("Mindarchy"));
     QStringList known = m_knownSharedMapIds.values();
     QStringList unread = m_unreadSharedMapIds.values();
     known.sort();
@@ -319,10 +353,12 @@ void ShareCoordinator::markSharedMapRead(const QString &mapId) {
 }
 
 void ShareCoordinator::chooseServer(const QString &url) {
-    if (url != serverUrl()) { signOut(); disconnectSharing(); }
+    const bool changed = normalizeShareServerUrl(url) != normalizeShareServerUrl(serverUrl());
+    if (changed) disconnectSharing();
     m_settings->setServerUrl(url);
     m_client->setBaseUrl(url);
     m_transport->setBaseUrl(url);
+    if (changed) m_client->restoreLogin();
     emit serverChanged();
     emit recentSharedMapsChanged();
 }
@@ -452,7 +488,7 @@ void ShareCoordinator::ensureSession() {
     const QString scope=QString::fromLatin1(QCryptographicHash::hash((serverUrl()+"\n"+m_client->accountName()).toUtf8(),QCryptographicHash::Sha256).toHex());
     if(!m_session->openOffline(scope, DocumentSession::defaultDirectory(), m_mapId, m_role)) {delete m_session;m_session=nullptr;return;}
     m_deviceCounter=m_session->nextCounter()-1;
-    QSettings settings;const QString key="collaboration/devices/"+scope+"/"+m_mapId;
+    QSettings settings(QStringLiteral("Mindarchy"), QStringLiteral("Mindarchy"));const QString key="collaboration/devices/"+scope+"/"+m_mapId;
     m_deviceId=settings.value(key).toString();if(m_deviceId.isEmpty()){m_deviceId=QUuid::createUuid().toString(QUuid::WithoutBraces);settings.setValue(key,m_deviceId);settings.sync();}
     m_transport->setDeviceId(m_deviceId);
     const auto saved=QJsonDocument::fromJson(m_session->accepted()).object();
@@ -493,7 +529,7 @@ void ShareCoordinator::handleSignedIn() {
     } else {
         loadNotificationState();
         const QByteArray serverHash = QCryptographicHash::hash(serverUrl().toUtf8(), QCryptographicHash::Sha256).toHex();
-        QSettings settings;
+        QSettings settings(QStringLiteral("Mindarchy"), QStringLiteral("Mindarchy"));
         settings.setValue(QStringLiteral("sharing/recentSharedMapsLastAccount/%1").arg(QString::fromLatin1(serverHash)), accountName());
         settings.sync();
         m_transport->setBaseUrl(serverUrl());
@@ -551,7 +587,7 @@ void ShareCoordinator::handleMapsReady() {
     }
     for (auto it = m_pendingMapInvitations.cbegin(); it != m_pendingMapInvitations.cend(); ++it)
         currentIds.insert(it.key());
-    QSettings settings;
+    QSettings settings(QStringLiteral("Mindarchy"), QStringLiteral("Mindarchy"));
     const QString initializedKey = m_notificationScope + "/initialized";
     bool unreadChanged = false;
     if (!settings.value(initializedKey, false).toBool()) {
@@ -602,6 +638,11 @@ void ShareCoordinator::handleSharedMapEvent(const QJsonObject &event) {
                                      ? mapId : event.value("name").toString()},
                         {"owner", event.value("owner").toString()},
                         {"role", event.value("role").toString()}};
+    const bool unreadChanged = !m_unreadSharedMapIds.contains(mapId);
+    m_knownSharedMapIds.insert(mapId);
+    m_unreadSharedMapIds.insert(mapId);
+    saveNotificationState();
+    if (unreadChanged) emit unreadSharedMapsChanged();
     m_client->upsertMapSummary(summary);
     if (mapId == m_mapId) markSharedMapRead(mapId);
 }

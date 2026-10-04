@@ -1,3 +1,4 @@
+#include "testsettings.h"
 #include "macapplication.h"
 #include "canvas.h"
 #include "shelltheme.h"
@@ -16,6 +17,8 @@
 static QString testThemeDirectory;
 class ApplicationTest : public QObject {
     Q_OBJECT
+public:
+    ApplicationTest() { isolateTestSettings(); }
 private slots:
     void sharedHistoryOpensIntoWelcomeWorkspaceWithoutChangingLocalDocument() {
         QTemporaryDir directory;

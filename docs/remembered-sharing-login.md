@@ -2,6 +2,8 @@
 
 Sign in once in the Share dialog. Mindarchy remembers the login in the operating system's credential vault and reconnects on subsequent launches. Sign out is visible near the top of the dialog, including when an offline startup has a saved login. Existing installations need one successful sign-in with this version before automatic reconnection is available.
 
+The default sharing server is `https://share.mindarchy.xyz`. Server choices, including custom addresses, are saved immediately and restored after restart. Switching servers preserves each server’s saved login and reconnects using the selected server’s credentials. Only explicitly signing out (or a rejected saved login) forgets those credentials.
+
 The current server uses expiring CouchDB session cookies and has no refresh-token endpoint. To continue working after those cookies expire, the application stores the username and password in the device vault, scoped to the normalized sharing-server URL. It obtains a new server session at startup and renews it every five minutes while running. Credentials are never stored in map files, QSettings, command-line arguments, or a plaintext fallback file.
 
 - macOS: Keychain generic-password item under `org.mindarchy.sharing`.

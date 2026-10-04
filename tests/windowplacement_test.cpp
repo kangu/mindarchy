@@ -123,7 +123,7 @@ private slots:
         if(QGuiApplication::platformName().startsWith("wayland")) QSKIP("Covered by the Hyprland end-to-end replay");
         QTemporaryDir dir; const auto file=dir.filePath("placement.ini");
         auto *screen=QGuiApplication::primaryScreen(); const auto available=screen->availableGeometry();
-        const QRect expected(available.topLeft()+QPoint(20,30),QSize(std::min(900,available.width()-40),std::min(700,available.height()-60)));
+        const QRect expected(available.topLeft()+QPoint(20,80),QSize(std::min(900,available.width()-40),std::min(700,available.height()-110)));
         {
             QWindow window; WindowPlacement placement(&window,file); window.setVisible(true);
             window.setGeometry(expected); QTest::qWait(100); placement.save();

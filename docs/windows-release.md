@@ -60,10 +60,13 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\prepare-releas
 ```
 
 The script performs a preflight, stages UNC checkouts locally when needed,
-configures and builds Mindarchy in Release
-mode, builds the test target, runs non-native and native CTest groups, stages
-Qt dependencies, creates the installer, then checks the generated checksum.
-It stops at the first failed step and returns a non-zero exit code. Use
+configures and builds Mindarchy in Release mode, runs the fast offscreen tests
+and critical UI smoke check, stages Qt dependencies, creates the installer,
+then checks the generated checksum. The long extended UI suite and native
+desktop tests are excluded from this default build. Pass `-FullTests` to run
+all offscreen CTest groups, including extended UI, when you want broader
+validation. Native desktop tests remain available only through `python3 scripts/dev.py native`. The test profile is recorded in the log and build metadata. The
+script stops at the first failed step and returns a non-zero exit code. Use
 `-SkipTests` only for a local packaging investigation; such a build is marked
 as tests skipped in its metadata and is not release-ready.
 

@@ -16,7 +16,7 @@ options=('!debug')
 build() {
     mkdir -p "$srcdir/build"
     cd "$srcdir/build"
-    qmake6 "$srcdir/$pkgname-$pkgver/prototype.pro" PREFIX=/usr
+    qmake6 "$srcdir/$pkgname-$pkgver/prototype.pro" PREFIX=/usr MINDMAP_VERSION="$pkgver"
     make -j"$(nproc)"
 }
 

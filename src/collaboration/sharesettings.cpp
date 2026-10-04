@@ -1,6 +1,7 @@
 #include "sharesettings.h"
 
 #include "../appidentity.h"
+#include <QScopedPointer>
 
 namespace {
 QString g_commandLineOverride;
@@ -11,13 +12,21 @@ ShareSettings::ShareSettings(QObject *parent) : QObject(parent) {
         m_serverUrl = g_commandLineOverride;
         return;
     }
-    m_serverUrl = AppIdentity::windowSettings()->value("sharing/serverUrl", "share.mindarchy.xyz").toString();
+    QScopedPointer<QSettings> settings(AppIdentity::windowSettings());
+    m_serverUrl = settings->value("sharing/serverUrl", "https://share.mindarchy.xyz").toString();
+    if (m_serverUrl == QLatin1String("share.mindarchy.xyz")) {
+        m_serverUrl = QStringLiteral("https://share.mindarchy.xyz");
+        settings->setValue("sharing/serverUrl", m_serverUrl);
+        settings->sync();
+    }
 }
 
 void ShareSettings::setServerUrl(const QString &url) {
     if (m_serverUrl == url) return;
     m_serverUrl = url;
-    AppIdentity::windowSettings()->setValue("sharing/serverUrl", url);
+    QScopedPointer<QSettings> settings(AppIdentity::windowSettings());
+    settings->setValue("sharing/serverUrl", url);
+    settings->sync();
     emit serverUrlChanged();
 }
 

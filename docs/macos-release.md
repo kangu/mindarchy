@@ -19,7 +19,9 @@ Outputs:
 - `Mindarchy.app`: the verified portable application extracted from the installer.
 - `payload-smoke.png` and `release.log`: packaged-interface evidence and build/test/deployment logs.
 
-The command only reports success after all tests pass, bundle linkage/signature checks pass, the installer can be expanded, and its actual application payload opens the full QML interface with Qt/DYLD environment overrides removed. It does not invoke the system installer or modify `/Applications`.
+The command runs fast offscreen tests and critical UI smoke by default. Use `--full-tests` to include all offscreen suites, including extended UI. Native window tests are excluded from release builds and runs; use `python3 scripts/dev.py native` explicitly for window diagnostics.
+
+The command only reports success after the selected offscreen tests pass, bundle linkage/signature checks pass, the installer can be expanded, and its actual application payload opens the full QML interface with Qt/DYLD environment overrides removed. It does not invoke the system installer or modify `/Applications`.
 
 Unsigned mode uses ad-hoc app signatures and produces an unsigned installer for local testing. It is not a notarized distribution release; Gatekeeper may refuse an unsigned downloaded installer. Use the signed/notarized mode for distribution.
 

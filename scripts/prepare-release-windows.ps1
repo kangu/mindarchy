@@ -26,7 +26,8 @@ param(
     [string]$QtDir = $env:MINDARCHY_QT_DIR,
     [string]$InnoCompiler = $env:MINDARCHY_INNO_COMPILER,
     [string]$BuildDir,
-    [switch]$SkipTests
+    [switch]$SkipTests,
+    [switch]$FullTests
 )
 
 $ErrorActionPreference = 'Stop'
@@ -211,7 +212,8 @@ try {
     $BuildDir = [IO.Path]::GetFullPath($BuildDir)
     if ($BuildDir.StartsWith('\\')) { throw "BuildDir must be local because CMake/Ninja cannot build from a UNC path: $BuildDir" }
     Write-Log "BuildDir=$BuildDir"
-    Write-Log "Tests=$(if ($SkipTests) { 'SKIPPED BY REQUEST' } else { 'ENABLED (non-native and native CTest groups)' })"
+    $testProfile = if ($SkipTests) { 'skipped' } elseif ($FullTests) { 'full (all offscreen suites including extended UI; native desktop suites excluded)' } else { 'standard (fast offscreen tests and critical UI smoke; extended/native excluded)' }
+    Write-Log "Tests=$testProfile"
 
     $currentStep = 'release build, tests, deployment and installer packaging'
     $releaseArgs = @(
@@ -224,6 +226,7 @@ try {
         '-BuildDir', $BuildDir
     )
     if ($SkipTests) { $releaseArgs += '-SkipTests' }
+    if ($FullTests) { $releaseArgs += '-FullTests' }
     Write-Log "STEP START: $currentStep"
     $displayArgs = @($releaseArgs | ForEach-Object { '"' + ($_ -replace '"','\"') + '"' })
     Write-Log ('Command: powershell.exe ' + ($displayArgs -join ' '))
@@ -268,7 +271,7 @@ try {
     Write-Log "InstallerSHA256=$hash"
     Write-Log "ChecksumVerification=passed"
 
-    $testStatus = if ($SkipTests) { 'skipped' } else { 'passed' }
+    $testStatus = if ($SkipTests) { 'skipped' } elseif ($FullTests) { 'full-passed' } else { 'standard-passed' }
     $manifest = [ordered]@{
         Version = $Version
         BuiltAtUtc = (Get-Date).ToUniversalTime().ToString('o')
@@ -283,6 +286,7 @@ try {
         VisualStudioInstall = $vsInstall
         InnoCompiler = $InnoCompiler
         Tests = $testStatus
+        TestProfile = $testProfile
         Installer = $installer
         BuiltInstaller = $builtInstaller
         InstallerSizeBytes = $length

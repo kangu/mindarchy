@@ -1,3 +1,4 @@
+#include "testsettings.h"
 #include <QtTest>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -114,6 +115,8 @@ public:
 
 class ShareCoordinatorTest : public QObject {
     Q_OBJECT
+public:
+    ShareCoordinatorTest() { isolateTestSettings(); }
 private:
     struct Harness {
         QString serverUrlBackup;
@@ -166,6 +169,41 @@ private:
     }
 
 private slots:
+    void choosingServerKeepsSavedLogin() {
+        class TrackingVault : public ShareCredentialStore {
+        public:
+            QByteArray read(const QString &, QString *) override { return {}; }
+            bool write(const QString &, const QByteArray &, QString *) override { return true; }
+            bool remove(const QString &, QString *) override { ++removals; return true; }
+            int removals = 0;
+        };
+        Harness h;
+        QVERIFY(h.setup());
+        const auto restore = qScopeGuard([&] { h.restore(); });
+        auto vault = std::make_shared<TrackingVault>();
+        h.client->enableRememberedLogin(vault);
+        h.client->setBaseUrl("https://first.example");
+        h.coordinator->chooseServer("https://second.example");
+        QCOMPARE(vault->removals, 0);
+        h.coordinator->signOut();
+        QCOMPARE(vault->removals, 1);
+    }
+    void recentSharedMapTitleUsesPlainRootText() {
+        Harness h;
+        QVERIFY(h.setup());
+        const auto restore = qScopeGuard([&] { h.restore(); });
+        QVERIFY(h.loadDocument("rich-title.omm"));
+        h.coordinator->chooseServer("http://title-test.local/" + QUuid::createUuid().toString(QUuid::WithoutBraces));
+        h.coordinator->signIn("title-test-account", "secret");
+        auto doc = QJsonDocument::fromJson(h.engine.documentBytes()).object();
+        auto nodes = doc.value("nodes").toArray();
+        auto root = nodes.first().toObject();
+        root["text"] = "<html><head><style>p { white-space: pre-wrap; }</style></head><body><p>Project &amp; ideas</p></body></html>";
+        nodes[0] = root; doc["nodes"] = nodes;
+        h.coordinator->joinSharedMap("rich-map");
+        h.coordinator->handleMapStateReadyForTest("rich-map", QJsonDocument(doc).toJson(), 1);
+        QCOMPARE(h.coordinator->recentSharedMaps().first().toMap().value("name").toString(), QString("Project & ideas"));
+    }
     void recentSharedMapsPersistAfterSuccessfulInitialStateAndStayScoped() {
         Harness h;
         QVERIFY(h.setup());

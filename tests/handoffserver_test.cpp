@@ -24,7 +24,8 @@ static QByteArray startJson()
 }
 
 static QByteArray request(HandoffServer &server, const QByteArray &method, const QByteArray &path,
-                          const QByteArray &body, const QByteArray &token, const QByteArray &extra = {})
+                          const QByteArray &body, const QByteArray &token, const QByteArray &extra = {},
+                          qint64 declaredLength = -1)
 {
     QTcpSocket socket;
     const QUrl endpoint(server.endpoint());
@@ -34,7 +35,8 @@ static QByteArray request(HandoffServer &server, const QByteArray &method, const
     while (socket.state() != QAbstractSocket::ConnectedState && timer.elapsed() < 1500) QTest::qWait(1);
     if (socket.state() != QAbstractSocket::ConnectedState) return {};
     QByteArray data = method + " " + path + " HTTP/1.1\r\nHost: 127.0.0.1:" + QByteArray::number(endpoint.port())
-        + "\r\nContent-Type: application/json\r\nContent-Length: " + QByteArray::number(body.size()) + "\r\n";
+        + "\r\nContent-Type: application/json\r\nContent-Length: "
+        + QByteArray::number(declaredLength >= 0 ? declaredLength : body.size()) + "\r\n";
     if (!token.isEmpty()) data += "Authorization: Bearer " + token + "\r\n";
     data += extra + "Connection: close\r\n\r\n" + body;
     socket.write(data);
@@ -94,7 +96,7 @@ void HandoffServerTest::rejectsMalformedAndOversizedBodiesWithoutMutation()
     QVERIFY(server.start());
     const int before = engine.nodeCount();
     QCOMPARE(status(request(server, "POST", "/v1/coding-sessions", "{bad", "test-token")), 400);
-    QCOMPARE(status(request(server, "POST", "/v1/coding-sessions", QByteArray(256 * 1024 + 1, 'x'), "test-token")), 413);
+    QCOMPARE(status(request(server, "POST", "/v1/coding-sessions", "x", "test-token", {}, 256 * 1024 + 1)), 413);
     QCOMPARE(engine.nodeCount(), before);
 }
 

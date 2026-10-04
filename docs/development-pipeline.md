@@ -67,7 +67,7 @@ ctest --test-dir build -LE '^native$' --output-on-failure
 ctest --test-dir build -L '^native$' --output-on-failure
 ```
 
-The macOS release script runs the fast tests and critical UI smoke by default, excluding the extended UI and native desktop suites. Pass `--full-tests` to build and run both broader tiers before packaging. Windows' existing release flow still runs its complete configured CTest suite by default; its `SkipTests` override skips both legs. Omarchy's makepkg/qmake packaging path does not currently run CTest: run `dev.py full` (plus `dev.py native`) on the Linux release host as a separate release gate. GitHub publishing uploads existing artifacts and does not certify their tests.
+The macOS and Windows release scripts run fast offscreen tests and the critical UI smoke check by default, excluding the extended UI and native desktop suites. Pass `--full-tests` on macOS or `-FullTests` on Windows to build and run all offscreen suites, including extended UI. Native window tests are excluded from both release profiles and from the `mindarchy-tests` build target; use `dev.py native` explicitly when needed. Omarchy's makepkg/qmake packaging path does not currently run CTest: run `dev.py full` on the Linux release host as a separate release gate. GitHub publishing uploads existing artifacts and does not certify their tests.
 
 Separate platform/architecture release trees remain appropriate. Installer staging and clean makepkg builds favor reproducible packages rather than incremental development speed.
 
@@ -76,4 +76,4 @@ Separate platform/architecture release trees remain appropriate. Installer stagi
 1. Replace individual UI waits with observable completion conditions, preserving explicit animation tests. Measure per-case runtime before changing timing behavior.
 2. Evaluate Ninja for a fresh build directory; the current Makefiles tree is retained to avoid a forced rebuild. Ninja and a compiler cache were not available on this Mac during this audit.
 3. Consider compiler caching for clean builds and CI, after measuring actual compilation costs. It will not accelerate deliberate UI waits.
-4. Add hosted per-platform release checks, particularly a formal Linux gate, so native tests do not occupy the development desktop. No CI workflows were present in this repository during the audit.
+4. Add hosted per-platform release checks, particularly a formal Linux gate. Keep native window tests as an explicit diagnostic command. No CI workflows were present in this repository during the audit.

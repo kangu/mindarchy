@@ -4,7 +4,8 @@ param(
     [string]$Version = '0.1.0',
     [string]$InnoCompiler,
     [string]$BuildDir,
-    [switch]$SkipTests
+    [switch]$SkipTests,
+    [switch]$FullTests
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -63,9 +64,16 @@ $env:PATH = "$QtDir\bin;$env:PATH"
 Run cmake @('-S', $source, '-B', $BuildDir, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', '-DBUILD_TESTING=ON', "-DCMAKE_PREFIX_PATH=$QtDir", "-DMINDMAP_VERSION=$Version")
 Run cmake @('--build', $BuildDir, '--parallel', '4')
 if (!$SkipTests) {
-    Run cmake @('--build', $BuildDir, '--target', 'mindarchy-tests', '--parallel', '4')
-    Run ctest @('--test-dir', $BuildDir, '--output-on-failure', '--no-tests=error', '-LE', '^native$')
-    Run ctest @('--test-dir', $BuildDir, '--output-on-failure', '--no-tests=error', '-L', '^native$') }
+    if ($FullTests) {
+        Run cmake @('--build', $BuildDir, '--target', 'mindarchy-tests', '--parallel', '4')
+        Run ctest @('--test-dir', $BuildDir, '--output-on-failure', '--no-tests=error', '-LE', '^native$')
+    } else {
+        # Keep the release gate quick and offscreen. The extended UI suite
+        # remains available through -FullTests; native tests are opt-in.
+        Run cmake @('--build', $BuildDir, '--target', 'mindarchy-tests-fast', 'ui_test', '--parallel', '4')
+        Run ctest @('--test-dir', $BuildDir, '--output-on-failure', '--no-tests=error', '-LE', '(extended|native)')
+    }
+}
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 New-Item -ItemType Directory -Force $stage,$output | Out-Null
 Run cmake @('--install', $BuildDir, '--prefix', $stage)

@@ -14,7 +14,7 @@ public:
     Q_INVOKABLE static void applyCommandLineOverride(const QString &url);
     QString serverUrl() const { return m_serverUrl; }
     void setServerUrl(const QString &url);
-    QStringList presets() const { return {"share.mindarchy.xyz", "http://localhost:8080"}; }
+    QStringList presets() const { return {"https://share.mindarchy.xyz", "http://localhost:8080"}; }
 signals:
     void serverUrlChanged();
 private:

@@ -14,6 +14,13 @@ Builds `mindarchy-server` and `mindarchy-maintenance` for your current platform,
 reusing Go's build cache. No tests, packaging or restart runs automatically.
 Scripts also work when invoked by absolute path from another directory.
 
+To build Linux x64 binaries, run `./build-linux-x64.sh`. On Linux x64 it uses
+the native C compiler; on macOS it cross-compiles with Zig (`brew install zig`)
+because the Automerge Go binding requires CGO. The output is written to
+`../dist/linux-x64/` and does not replace the native binaries. Set
+`MINDARCHY_LINUX_OUTPUT_DIR` to choose another output directory, or
+`MINDARCHY_LINUX_CC` to provide a Linux x64 cross-compiler.
+
 ## Configure and run
 
 If you already export `MINDARCHY_COUCHDB_*`, use those settings directly.
@@ -48,6 +55,8 @@ go vet ./...
 
 See [collaboration deployment and maintenance](../docs/collaboration-scaling.md)
 for the live protocol, maintenance commands and upgrade requirements.
+For a persistent Linux service, see the [systemd deployment guide](../docs/backend-systemd.md)
+and the example unit in `backend/systemd/`.
 
 ## Per-map storage
 

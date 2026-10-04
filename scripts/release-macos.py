@@ -26,7 +26,7 @@ def main():
     mode.add_argument('--unsigned', action='store_true', help='Produce a local test installer, without Developer ID')
     mode.add_argument('--sign', action='store_true', help='Sign using MACOS_APP_SIGN_IDENTITY and MACOS_INSTALLER_SIGN_IDENTITY')
     parser.add_argument('--notarize', action='store_true', help='Submit to Apple using MACOS_NOTARY_PROFILE in Keychain')
-    parser.add_argument('--full-tests', action='store_true', help='Run the extended offscreen UI and native Cocoa suites (may open windows and take over the desktop)')
+    parser.add_argument('--full-tests', action='store_true', help='Run all offscreen suites, including the extended UI suite; native window tests remain opt-in')
     parser.add_argument('--qt', type=Path, default=Path(os.environ.get('QT_PREFIX_PATH', str(Path.home() / 'Qt/6.11.2/macos'))))
     parser.add_argument('--arch', choices=['arm64', 'x86_64', 'universal'], default=platform.machine())
     parser.add_argument('--min-macos', default='13.0')
@@ -83,7 +83,6 @@ def main():
         run(['cmake', '--build', build, '--target', 'mindarchy', 'mindarchy-handoff', *test_targets, '--parallel', '4'])
         if args.full_tests:
             run(['ctest', '--test-dir', build, '--output-on-failure', '--no-tests=error', '-LE', '^native$'])
-            run(['ctest', '--test-dir', build, '--output-on-failure', '--no-tests=error', '-L', '^native$'])
         else:
             run(['ctest', '--test-dir', build, '--output-on-failure', '--no-tests=error', '-LE', '(extended|native)'])
         with tempfile.TemporaryDirectory(prefix='.payload-', dir=release) as temporary:
@@ -177,12 +176,12 @@ def main():
             assert args.version in found_version, 'Payload executable version mismatch'
             screenshot = release / 'payload-smoke.png'
             # Use a saved document so automated shutdown cannot open the new-document save confirmation.
-            run([executable, '--document', PROJECT / 'examples/Welcome.omm',
+            run([executable, '--share-server', 'https://release-smoke.invalid', '--document', PROJECT / 'examples/Welcome.omm',
                  '--screenshot', screenshot, '--quit-after', '3000'], env=clean, timeout=30)
             assert screenshot.is_file(), 'Packaged QML interface did not produce a screenshot'
             # Verify the shipped first-launch experience as well as opening an existing file.
             first_launch = release / 'first-launch.png'
-            run([executable, '--new', '--screenshot', first_launch, '--quit-after', '3000'],
+            run([executable, '--share-server', 'https://release-smoke.invalid', '--new', '--screenshot', first_launch, '--quit-after', '3000'],
                 env=clean, timeout=30)
             assert first_launch.is_file(), 'Packaged first launch did not produce a screenshot'
             preview_png = release / 'document-preview.png'

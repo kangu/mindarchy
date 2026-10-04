@@ -39,7 +39,7 @@ public:
                 }
                 const QByteArray statusText = status == 200 ? "200 OK" : (status == 503 ? "503 Service Unavailable" : "401 Unauthorized");
                 const QByteArray setCookie = (path.endsWith("/v1/auth/session") && status == 200)
-                    ? "Set-Cookie: AuthSession=tok-ada; Path=/; HttpOnly\r\n" : QByteArray();
+                    ? QByteArray("Set-Cookie: AuthSession=tok-ada; Path=/; HttpOnly\r\n") : QByteArray();
                 socket->write("HTTP/1.1 " + statusText + "\r\nContent-Type: application/json\r\n" + setCookie
                               + "Content-Length: " + QByteArray::number(body.size()) + "\r\n\r\n" + body);
                 socket->disconnectFromHost();

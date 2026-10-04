@@ -1,5 +1,7 @@
 QT += core gui qml quick quickcontrols2 network sql websockets
 CONFIG += c++20
+isEmpty(MINDMAP_VERSION): MINDMAP_VERSION = 0.1.0
+DEFINES += MINDMAP_VERSION=\\\"$$MINDMAP_VERSION\\\"
 TARGET = mindarchy
 INCLUDEPATH += src src/collaboration
 SOURCES += src/collaboration/liveoperations.cpp src/collaboration/credentialstore.cpp src/handoff/handoffprotocol.cpp src/handoff/handoffserver.cpp src/main.cpp src/macapplication.cpp src/windowplacement.cpp src/drawing.cpp src/preview.cpp src/engine.cpp src/theme.cpp src/canvas.cpp src/canvasimages.cpp src/shelltheme.cpp src/collaboration/localstore.cpp src/collaboration/session.cpp src/collaboration/enginebridge.cpp src/collaboration/sharesettings.cpp src/collaboration/shareclient.cpp src/collaboration/sharetransport.cpp src/collaboration/sharecoordinator.cpp

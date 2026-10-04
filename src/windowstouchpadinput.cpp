@@ -141,6 +141,9 @@ void WindowsTouchpadInput::detach() {
     if (m_registered && m_hwnd) m_api->registerWindow(m_hwnd, false);
     m_registered = false; m_hwnd = nullptr; m_window = nullptr; m_callback = {};
     m_hasGestureFocal = false;
+    m_gestureMode = GestureMode::Undecided;
+    m_pendingTranslation = {};
+    m_pendingScale = 1.0;
 }
 
 bool WindowsTouchpadInput::nativeEventFilter(const QByteArray &, void *message, qintptr *) {
@@ -173,20 +176,71 @@ void CALLBACK WindowsTouchpadInput::outputCallback(PVOID context, const INTERACT
 void WindowsTouchpadInput::handleOutput(const INTERACTION_CONTEXT_OUTPUT *output) {
     if (!output || output->interactionId != INTERACTION_ID_MANIPULATION) return;
     const auto flags = output->interactionFlags;
-    if (flags & INTERACTION_FLAG_CANCEL) { m_hasGestureFocal = false; return; }
+    if (flags & INTERACTION_FLAG_CANCEL) {
+        m_hasGestureFocal = false;
+        m_gestureMode = GestureMode::Undecided;
+        m_pendingTranslation = {};
+        m_pendingScale = 1.0;
+        return;
+    }
     if ((flags & INTERACTION_FLAG_BEGIN) || !m_hasGestureFocal) {
-        m_gestureFocal = QPointF(output->x, output->y); m_hasGestureFocal = true;
+        m_gestureFocal = QPointF(output->x, output->y);
+        m_hasGestureFocal = true;
+        m_gestureMode = GestureMode::Undecided;
+        m_pendingTranslation = {};
+        m_pendingScale = 1.0;
     }
     const auto &delta = output->arguments.manipulation.delta;
     const qreal factor = delta.scale;
     const QPointF translation(delta.translationX, delta.translationY);
-    if (m_callback && std::isfinite(factor) && factor > 0 &&
-        (std::abs(factor - 1.0) > 1e-6 || !translation.isNull())) {
+    const auto sendUpdate = [this](qreal zoomFactor, QPointF nativePan) {
         const QPointF logicalGlobal = qtGlobalFromNativeScreenPoint(m_window, m_gestureFocal);
         const qreal dpr = m_window && m_window->screen()
             ? std::max<qreal>(1.0, m_window->screen()->devicePixelRatio()) : 1.0;
-        m_callback(logicalGlobal, factor, translation / dpr);
+        m_callback(logicalGlobal, zoomFactor, nativePan / dpr);
+    };
+    if (m_callback && std::isfinite(factor) && factor > 0 &&
+        (std::abs(factor - 1.0) > 1e-6 || !translation.isNull())) {
+        // Windows reports manipulation scale and translation in the same
+        // stream. A normal two-finger pan can contain small scale noise, so
+        // classify intent before applying either axis. Translation reaching
+        // two device pixels wins even when that same update also scales; the
+        // chosen mode remains fixed until the gesture ends.
+        constexpr qreal panIntentPixels = 2.0;
+        constexpr qreal panNoiseFloorPixels = 0.5;
+        constexpr qreal zoomIntentLogScale = 0.015;
+        if (m_gestureMode == GestureMode::Undecided) {
+            m_pendingTranslation += translation;
+            m_pendingScale *= factor;
+            const qreal translated = std::hypot(m_pendingTranslation.x(), m_pendingTranslation.y());
+            const bool panIntent = translated >= panIntentPixels ||
+                (translated >= panNoiseFloorPixels && std::abs(std::log(m_pendingScale)) >= zoomIntentLogScale);
+            if (panIntent) {
+                m_gestureMode = GestureMode::Pan;
+                if (!m_pendingTranslation.isNull()) sendUpdate(1.0, m_pendingTranslation);
+                m_pendingTranslation = {};
+                m_pendingScale = 1.0;
+            } else if (translated < panNoiseFloorPixels &&
+                       std::abs(std::log(m_pendingScale)) >= zoomIntentLogScale) {
+                m_gestureMode = GestureMode::Zoom;
+                sendUpdate(m_pendingScale, {});
+                m_pendingTranslation = {};
+                m_pendingScale = 1.0;
+            }
+        } else if (m_gestureMode == GestureMode::Pan) {
+            if (!translation.isNull()) sendUpdate(1.0, translation);
+        } else if (std::abs(factor - 1.0) > 1e-6) {
+            sendUpdate(factor, {});
+        }
     }
-    if (flags & INTERACTION_FLAG_END) m_hasGestureFocal = false;
+    if (flags & INTERACTION_FLAG_END) {
+        if (m_gestureMode == GestureMode::Undecided && !m_pendingTranslation.isNull()) {
+            sendUpdate(1.0, m_pendingTranslation);
+        }
+        m_hasGestureFocal = false;
+        m_gestureMode = GestureMode::Undecided;
+        m_pendingTranslation = {};
+        m_pendingScale = 1.0;
+    }
 }
 #endif

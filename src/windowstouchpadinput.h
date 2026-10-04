@@ -35,6 +35,7 @@ class WindowsTouchpadInput final : public QAbstractNativeEventFilter {
     void detach();
     bool nativeEventFilter(const QByteArray &, void *, qintptr *) override;
   private:
+    enum class GestureMode { Undecided, Pan, Zoom };
     static void CALLBACK outputCallback(PVOID, const INTERACTION_CONTEXT_OUTPUT *);
     void handleOutput(const INTERACTION_CONTEXT_OUTPUT *);
     std::shared_ptr<WindowsTouchpadNativeApi> m_api;
@@ -43,6 +44,9 @@ class WindowsTouchpadInput final : public QAbstractNativeEventFilter {
     HINTERACTIONCONTEXT m_context = nullptr;
     UpdateCallback m_callback;
     QPointF m_gestureFocal;
+    QPointF m_pendingTranslation;
+    qreal m_pendingScale = 1.0;
+    GestureMode m_gestureMode = GestureMode::Undecided;
     bool m_hasGestureFocal = false;
     bool m_registered = false;
     bool m_filterInstalled = false;
