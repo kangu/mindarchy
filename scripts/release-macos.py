@@ -130,6 +130,12 @@ def main():
             if args.sign:
                 extension_sign += ['--options', 'runtime', '--timestamp']
             run(extension_sign + [preview])
+            spotlight = bundle / 'Contents/PlugIns/OMMSpotlight.appex'
+            spotlight_sign = ['codesign', '--force', '--sign', application_identity if args.sign else '-',
+                              '--entitlements', PROJECT / 'packaging/macos/Spotlight.entitlements']
+            if args.sign:
+                spotlight_sign += ['--options', 'runtime', '--timestamp']
+            run(spotlight_sign + [spotlight])
             run(sign + [bundle])
             verification = verify_bundle(bundle, args.version, architectures)
             component_file = work / 'components.plist'

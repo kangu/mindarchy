@@ -13,9 +13,9 @@ Popup {
     property var month: ({})
     property string selectedMonday: ""
     property string selectedLabel: ""
-    readonly property color ink: ShellTheme.colors["#dce8ef"] || "#dce8ef"
+    readonly property color ink: ShellTheme.colors["#e0e9ee"] || "#dce8ef"
     readonly property color muted: ShellTheme.colors["#94a9b7"] || "#94a9b7"
-    readonly property color accent: ShellTheme.colors["#56d6c9"] || "#56d6c9"
+    readonly property color accent: ShellTheme.colors["#70d8c4"] || "#56d6c9"
     focus: true
     padding: 8
     width: needsWeek ? 360 : 248
@@ -23,7 +23,9 @@ Popup {
     x: parent ? Math.round((parent.width - width) / 2) : 0
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
     Behavior on width { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+    property string errorAtOpen: ""
     onOpened: {
+        errorAtOpen = controller.error
         chosenId = ""
         month = controller.templateCalendar("")
         selectedMonday = month.currentMonday || ""
@@ -190,7 +192,7 @@ Popup {
                                 }
                             }
                             Label { objectName: "templateSelectedWeek"; text: dialog.selectedLabel; Layout.fillWidth: true; wrapMode: Text.Wrap; font.bold: true; color: dialog.ink; font.pixelSize: 12 }
-                            Label { visible: controller.error.length > 0; text: controller.error; Layout.fillWidth: true; wrapMode: Text.Wrap; color: "#efaa96" }
+                            Label { visible: controller.error.length > 0 && controller.error !== dialog.errorAtOpen; text: controller.error; Layout.fillWidth: true; wrapMode: Text.Wrap; color: ShellTheme.colors["#efaa96"] || "#efaa96" }
                             RowLayout {
                                 Layout.fillWidth: true
                                 Item { Layout.fillWidth: true }

@@ -484,6 +484,53 @@ class CanvasTest : public QObject {
             }
         }
     }
+    void dragCreationInsertsAmongSiblingsInAutoLayout() {
+        for (const QString layout : {QString("Horizontal"), QString("Vertical"), QString("Compact")}) {
+            Engine engine(nullptr, Engine::InitialContent::Blank);
+            engine.setLayout(layout);
+            QQuickWindow window; window.resize(1000, 700);
+            auto *canvas = new MindCanvas(window.contentItem());
+            canvas->setSize({1000, 700});
+            canvas->setEngine(&engine); canvas->fit();
+            window.show();
+            QVERIFY(QTest::qWaitForWindowExposed(&window));
+            QVector<int> siblings;
+            for (const char *label : {"Alpha", "Bravo", "Charlie"}) {
+                engine.select(1); engine.addChild();
+                QVERIFY(engine.setText(engine.selectedId(), label));
+                canvas->endEdit();
+                siblings.append(engine.selectedId());
+            }
+            canvas->fit();
+            const auto between = [](QPointF a, QPointF b) { return (a + b) / 2; };
+            const QPointF firstCenter = engine.nodes().value(siblings[0]).rect.center();
+            const QPointF secondCenter = engine.nodes().value(siblings[1]).rect.center();
+            const QPoint drop = canvas->mapFromWorld(between(firstCenter, secondCenter)).toPoint();
+            QTest::mouseMove(&window, canvas->mapFromWorld(engine.nodes().value(1).rect.center()).toPoint());
+            QTRY_COMPARE(canvas->hoveredId(), 1);
+            const auto handle = canvas->creationHandleRect().center().toPoint();
+            QTest::mousePress(&window, Qt::LeftButton, Qt::NoModifier, handle);
+            QTest::mouseMove(&window, drop, 30);
+            QCOMPARE(canvas->m_creationBefore, siblings[1]);
+            QVERIFY(!canvas->m_dropLine.isNull());
+            QTest::mouseRelease(&window, Qt::LeftButton, Qt::NoModifier, drop);
+            QCOMPARE(engine.nodes().value(1).children, QVector<int>({siblings[0], engine.selectedId(), siblings[1], siblings[2]}));
+            canvas->endEdit();
+
+            const QPointF above = engine.nodes().value(siblings[0]).rect.center() - QPointF(0, 80);
+            const QPoint top = canvas->mapFromWorld(layout == "Vertical"
+                ? engine.nodes().value(siblings[0]).rect.center() - QPointF(80, 0) : above).toPoint();
+            QTest::mouseMove(&window, canvas->mapFromWorld(engine.nodes().value(1).rect.center()).toPoint());
+            QTRY_COMPARE(canvas->hoveredId(), 1);
+            const auto handleAgain = canvas->creationHandleRect().center().toPoint();
+            QTest::mousePress(&window, Qt::LeftButton, Qt::NoModifier, handleAgain);
+            QTest::mouseMove(&window, top, 30);
+            QCOMPARE(canvas->m_creationBefore, siblings[0]);
+            QTest::mouseRelease(&window, Qt::LeftButton, Qt::NoModifier, top);
+            QCOMPARE(engine.nodes().value(1).children.first(), engine.selectedId());
+            canvas->endEdit();
+        }
+    }
     void escapeCancelsDraggedChildWithoutEditingDocument() {
         Engine engine(nullptr,Engine::InitialContent::Blank);
         QQuickWindow window; window.resize(1000,700);

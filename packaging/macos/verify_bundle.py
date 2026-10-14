@@ -25,6 +25,14 @@ def verify_bundle(bundle, version, architectures):
     attributes = preview_info['NSExtension']['NSExtensionAttributes']
     assert attributes['QLIsDataBasedPreview'] and 'org.mindarchy.omm' in attributes['QLSupportedContentTypes']
     assert (extension / 'Contents/PlugIns/platforms/libqoffscreen.dylib').is_file(), 'Preview sandbox needs its own platform plugin'
+    spotlight = bundle / 'Contents/PlugIns/OMMSpotlight.appex'
+    with (spotlight / 'Contents/Info.plist').open('rb') as stream:
+        spotlight_info = plistlib.load(stream)
+    assert spotlight_info['CFBundleShortVersionString'] == version, 'Spotlight extension version mismatch'
+    spotlight_extension = spotlight_info['NSExtension']
+    assert spotlight_extension['NSExtensionPointIdentifier'] == 'com.apple.spotlight.import'
+    assert spotlight_extension['NSExtensionPrincipalClass'] == 'OMMSpotlightImporter'
+    assert 'org.mindarchy.omm' in spotlight_extension['NSExtensionAttributes']['CSSupportedContentTypes']
     binaries = []
     for path in bundle.rglob('*'):
         if path.is_symlink():

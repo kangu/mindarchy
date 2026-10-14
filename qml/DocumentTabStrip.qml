@@ -152,7 +152,7 @@ Rectangle {
                     }
                     Menu {
                         id: tabMenu
-                        MenuItem { text: "Close Document"; onTriggered: strip.closeRequested(tab.modelData.id) }
+                        MenuItem { text: "Close Tab"; onTriggered: strip.closeRequested(tab.modelData.id) }
                         MenuItem { text: "Move to New Window"; enabled: strip.count > 1; onTriggered: strip.detachRequested(tab.modelData.id) }
                     }
                 }

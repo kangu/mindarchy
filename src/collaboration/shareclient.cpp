@@ -93,6 +93,7 @@ void ShareClient::clearLocalSession() {
     m_network->clearAccessCache();
     m_signedIn = false;
     m_accountName.clear();
+    m_displayName.clear();
     m_mapSummaries.clear();
     m_mapStates.clear();
     emit signedInChanged();
@@ -128,10 +129,12 @@ void ShareClient::performLogin(const QString &username, const QString &password,
             } else handleHttpError(reply, QStringLiteral("login"));
             return;
         }
-        const QString accountId = QJsonDocument::fromJson(reply->readAll()).object().value("accountId").toString();
+        const QJsonObject identity = QJsonDocument::fromJson(reply->readAll()).object();
+        const QString accountId = identity.value("accountId").toString();
         if (accountId.isEmpty()) { emit loginFailed(QStringLiteral("invalid_message")); return; }
         const bool wasSignedIn = m_signedIn;
         m_accountName = accountId;
+        m_displayName = identity.value("name").toString(username);
         m_signedIn = true;
         QString storageError;
         if (m_credentialStore) {
@@ -163,8 +166,10 @@ void ShareClient::account() {
         if (handleHttpError(reply, QStringLiteral("account check"))) return;
         const QJsonDocument doc = QJsonDocument::fromJson(reply->readAll());
         const QString accountId = doc.object().value("accountId").toString();
-        const bool changed = accountId != m_accountName || !m_signedIn;
+        const QString name = doc.object().value("name").toString(m_displayName);
+        const bool changed = accountId != m_accountName || name != m_displayName || !m_signedIn;
         m_accountName = accountId;
+        m_displayName = name;
         m_signedIn = true;
         if (changed) emit signedInChanged();
     });
@@ -187,7 +192,8 @@ void ShareClient::maps() {
             const QString name = object.value("Name").toString();
             QVariantMap summary{{"id", mapId},
                                 {"name", name.isEmpty() ? mapId : name},
-                                {"owner", object.value("Owner").toString()},
+                                {"owner", object.value("OwnerName").toString()},
+                                {"ownerId", object.value("Owner").toString()},
                                 {"role", object.value("ACL").toObject().value(m_accountName).toString()}};
             summaries.append(summary);
         }
@@ -237,8 +243,13 @@ void ShareClient::invite(const QString &mapId, const QString &account, const QSt
                                 .arg(jsonString(account), jsonString(role))
                                 .toUtf8();
     QNetworkReply *reply = m_network->post(request, body);
-    connect(reply, &QNetworkReply::finished, this, [this, reply] {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, account] {
         reply->deleteLater();
+        if (reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() == 404) {
+            emit error(QStringLiteral("No one named \u201c%1\u201d has signed in to this sharing server yet. "
+                                      "Ask them to sign in to Mindarchy once, then invite them again.").arg(account));
+            return;
+        }
         if (handleHttpError(reply, QStringLiteral("sending invite"))) return;
         const QString code = QJsonDocument::fromJson(reply->readAll()).object().value("token").toString();
         if (code.isEmpty()) { emit error("The server did not return an invitation code. Please try again."); return; }
@@ -258,7 +269,7 @@ void ShareClient::acceptInvite(const QString &token) {
         const QJsonObject object = QJsonDocument::fromJson(reply->readAll()).object();
         const QString mapId = object.value("id").toString();
         if (mapId.isEmpty()) {
-            emit error(QStringLiteral("accepting invite failed: invalid response"));
+            emit error(QStringLiteral("Couldn\u2019t accept the invitation. The server sent an unexpected reply."));
             return;
         }
         emit inviteAccepted(mapId, object.value("role").toString());
@@ -278,6 +289,24 @@ void ShareClient::fetchMapState(const QString &mapId) {
     });
 }
 
+void ShareClient::members(const QString &mapId) {
+    QNetworkReply *reply = m_network->get(makeRequest(QStringLiteral("v1/maps/%1/members").arg(mapId)));
+    connect(reply, &QNetworkReply::finished, this, [this, reply, mapId] {
+        reply->deleteLater();
+        // Older servers lack this endpoint; the dialog then simply omits the list.
+        if (reply->error() != QNetworkReply::NoError) { emit membersReady(mapId, {}); return; }
+        QVariantList list;
+        for (const QJsonValue &value : QJsonDocument::fromJson(reply->readAll()).array()) {
+            const QJsonObject object = value.toObject();
+            list.append(QVariantMap{{"accountId", object.value("accountId").toString()},
+                                    {"name", object.value("name").toString()},
+                                    {"role", object.value("role").toString()},
+                                    {"pending", object.value("pending").toBool()}});
+        }
+        emit membersReady(mapId, list);
+    });
+}
+
 QString ShareClient::mapState(const QString &mapId) const {
     return QString::fromUtf8(m_mapStates.value(mapId).state);
 }
@@ -290,13 +319,46 @@ QString ShareClient::accountName() const {
     return m_accountName;
 }
 
+QString ShareClient::displayName() const {
+    return m_displayName;
+}
+
+namespace {
+// Users see these sentences; the raw reason goes to the log for diagnosis.
+QString friendlyError(QNetworkReply *reply, const QString &action) {
+    qWarning("Sharing: %s failed: %s", qPrintable(action), qPrintable(reply->errorString()));
+    static const QHash<QString, QString> what{
+        {QStringLiteral("sending invite"), QStringLiteral("Couldn\u2019t create the invitation.")},
+        {QStringLiteral("accepting invite"), QStringLiteral("Couldn\u2019t accept the invitation.")},
+        {QStringLiteral("listing maps"), QStringLiteral("Couldn\u2019t load the maps shared with you.")},
+        {QStringLiteral("creating map"), QStringLiteral("Couldn\u2019t start sharing this map.")},
+        {QStringLiteral("fetching map"), QStringLiteral("Couldn\u2019t open the shared map.")},
+        {QStringLiteral("account check"), QStringLiteral("Couldn\u2019t check your account.")}};
+    const QString lead = what.value(action, QStringLiteral("Something went wrong with sharing."));
+    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    QString reason;
+    if (status == 401) reason = QStringLiteral("Your session has expired. Sign in again.");
+    else if (status == 403) reason = action == QStringLiteral("sending invite")
+        ? QStringLiteral("Only the map owner can invite people.")
+        : QStringLiteral("You don\u2019t have access to this map.");
+    else if (status == 404) reason = action == QStringLiteral("accepting invite")
+        ? QStringLiteral("The invitation code is wrong, has expired, or was made for another account.")
+        : QStringLiteral("The server couldn\u2019t find it. It may have been removed.");
+    else if (status == 413) reason = QStringLiteral("The map is too large for this server.");
+    else if (status >= 500) reason = QStringLiteral("The sharing server is having trouble. Try again in a moment.");
+    else if (status == 0) reason = QStringLiteral("Can\u2019t reach the sharing server. Check your connection and try again.");
+    else reason = QStringLiteral("Please try again.");
+    return lead + QLatin1Char(' ') + reason;
+}
+}
+
 bool ShareClient::handleHttpError(QNetworkReply *reply, const QString &action) {
     if (reply->error() == QNetworkReply::NoError) return false;
     const QVariant status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute);
     if (reply->url().path() == QStringLiteral("/v1/auth/session")) {
         emit loginFailed(status.isValid() ? status.toString() : QString::number(reply->error()));
     } else {
-        emit error(QStringLiteral("%1 failed: %2").arg(action, reply->errorString()));
+        emit error(friendlyError(reply, action));
     }
     return true;
 }

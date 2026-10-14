@@ -223,6 +223,7 @@ class MindCanvas : public QQuickItem {
     QRectF creationHandleRect() const;
     QPointF creationAnchor(int id, std::optional<QPointF> toward = {}) const;
     QPolygonF creationPreview() const;
+    void updateCreationSlot();
     void cancelCreation();
     void updateFocusIds();
     void animateFocusView(double zoom, QPointF pan);
@@ -237,6 +238,7 @@ class MindCanvas : public QQuickItem {
     QString m_searchQuery;
     int m_searchResult = -1;
     int m_creatingParent = -1;
+    int m_creationBefore = -1;
     bool m_creationDragged = false;
     QPointF m_creationEnd;
     QRectF m_creationHandleVisualRect;

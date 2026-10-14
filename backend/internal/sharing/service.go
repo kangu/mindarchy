@@ -48,6 +48,7 @@ type Service struct {
 	invites         map[string]invitation
 	persistence     Persistence
 	accountResolver func(string) protocol.AccountID
+	names           map[protocol.AccountID]string
 }
 
 func NewService() *Service {
@@ -222,7 +223,11 @@ func (s *Service) Invite(owner protocol.AccountID, id protocol.MapID, account pr
 	if role != "editor" && role != "viewer" {
 		return "", ErrForbidden
 	}
+	requested := account
 	account = s.resolveAccountID(account)
+	if !s.knownInvitee(requested, account) {
+		return "", ErrUnknownAccount
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	entry, ok := s.maps[id]

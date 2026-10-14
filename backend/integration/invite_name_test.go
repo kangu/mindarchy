@@ -67,3 +67,31 @@ func TestInviteByHashStillWorksWithResolver(t *testing.T) {
 		t.Fatalf("accept role = %q, want viewer", accepted.Role)
 	}
 }
+
+func TestInviteUnknownNameAndMembersEndpoint(t *testing.T) {
+	server, _, _, _ := newLiveHarness(t)
+	owner := loginAs(t, server.URL, "owner")
+	invitee := loginAs(t, server.URL, "invitee")
+	mapID := createMapAs(t, owner, server.URL)
+	response := doJSON(t, owner, http.MethodPost, server.URL+"/v1/maps/"+mapID+"/invites", strings.NewReader(`{"account":"nobody-here","role":"editor"}`), http.StatusNotFound)
+	var failure struct {
+		Error string `json:"error"`
+	}
+	decode(t, response, &failure)
+	if failure.Error != "unknown_account" {
+		t.Fatalf("unknown invitee error = %q", failure.Error)
+	}
+	doJSON(t, owner, http.MethodPost, server.URL+"/v1/maps/"+mapID+"/invites", strings.NewReader(`{"account":"invitee","role":"viewer"}`), http.StatusCreated)
+	response = doJSON(t, owner, http.MethodGet, server.URL+"/v1/maps/"+mapID+"/members", nil, http.StatusOK)
+	var members []struct {
+		Name    string `json:"name"`
+		Role    string `json:"role"`
+		Pending bool   `json:"pending"`
+	}
+	decode(t, response, &members)
+	if len(members) != 2 || members[0].Name != "owner" || members[0].Role != "owner" ||
+		members[1].Name != "invitee" || members[1].Role != "viewer" || !members[1].Pending {
+		t.Fatalf("members = %+v", members)
+	}
+	_ = invitee
+}

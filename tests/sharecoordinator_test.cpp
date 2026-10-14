@@ -698,6 +698,43 @@ private slots:
         h.restore();
     }
 
+    void openSharedMapKeepsSavedDocumentAndRequestsWindow() {
+        Harness h;
+        h.setup();
+        QVERIFY(h.loadDocument("doc.omm"));
+        h.coordinator->chooseServer("http://localhost:8080");
+        h.coordinator->signIn("ada", "secret");
+        QSignalSpy windows(h.coordinator.data(), &ShareCoordinator::sharedMapWindowRequested);
+
+        h.coordinator->openSharedMap("m-other");
+        QCOMPARE(windows.count(), 1);
+        QCOMPARE(windows.first().at(1).toString(), QString("m-other"));
+        QVERIFY(h.coordinator->mapId().isEmpty());
+        QVERIFY(h.client->fetchedMaps.isEmpty());
+
+        h.coordinator->acceptInvitation("tok-9");
+        QCOMPARE(windows.count(), 2);
+        QCOMPARE(windows.last().at(1).toString(), QString("m-shared"));
+        QVERIFY(h.coordinator->mapId().isEmpty());
+        QVERIFY(h.client->fetchedMaps.isEmpty());
+        h.restore();
+    }
+
+    void openSharedMapJoinsUntouchedBlankDocumentInPlace() {
+        Harness h;
+        h.setup();
+        h.coordinator->chooseServer("http://localhost:8080");
+        h.coordinator->signIn("ada", "secret");
+        QVERIFY(h.coordinator->canReplaceCurrentDocument());
+        QSignalSpy windows(h.coordinator.data(), &ShareCoordinator::sharedMapWindowRequested);
+
+        h.coordinator->openSharedMap("m-picked");
+        QCOMPARE(windows.count(), 0);
+        QCOMPARE(h.coordinator->mapId(), QString("m-picked"));
+        QCOMPARE(h.client->fetchedMaps, (QStringList{"m-picked"}));
+        h.restore();
+    }
+
     void joinedMapHydratesThenLocalEditsQueue() {
         Harness h;
         h.setup();

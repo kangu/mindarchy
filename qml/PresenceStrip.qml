@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import Mindarchy 1.0
 
 Row {
     id: strip
@@ -43,8 +44,11 @@ Row {
         delegate: Rectangle {
             width: 26; height: 26; radius: 13
             color: strip.colorFor(modelData)
-            border.color: "#d7e6ed"
-            Text { anchors.centerIn: parent; text: strip.labelFor(modelData); color: "white" }
+            border.color: ShellTheme.colors["#172129"] || "#172129"
+            // Avatar fills are pastel, so initials use dark ink for contrast.
+            Text { anchors.centerIn: parent; text: strip.labelFor(modelData); color: "#13222b"; font.bold: true; font.pixelSize: 11 }
+            Accessible.role: Accessible.StaticText
+            Accessible.name: strip.nameFor(modelData) + " is here"
             ToolTip.visible: ma.containsMouse
             ToolTip.text: strip.tooltipFor(modelData)
             MouseArea { id: ma; anchors.fill: parent; hoverEnabled: true }

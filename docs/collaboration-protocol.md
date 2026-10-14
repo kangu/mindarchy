@@ -98,6 +98,30 @@ existing invitation-code flow remains available. The desktop also loads the
 account's accessible map list when signing in or when the user explicitly
 refreshes the Share dialog.
 
+### Account directory, invite validation and members
+
+Account IDs are derived one-way from user names, so the server keeps a small
+immutable directory (`account-name:<accountId>` → name). Entries are written
+whenever an account signs in or makes an authenticated request.
+
+- `POST /v1/maps/{mapId}/invites` with a user name that has never signed in to
+  the server answers `404 {"error":"unknown_account"}` instead of issuing a
+  token nobody could accept. Raw `acct_…` IDs are still accepted.
+- `GET /v1/maps/{mapId}/members` (any member) returns
+  `[{accountId, name, role, pending?}]`, sorted with the owner first, then
+  editors, then viewers, then pending invitations. Pending entries come from
+  the server's in-memory invitation table and disappear after a restart. The
+  invitation token itself stays valid.
+- `GET /v1/me` and the session login response include `name`. Map listings
+  carry `OwnerName`, and `map_invitation`/`shared_map` events carry
+  `ownerName`. The desktop shows these names instead of account hashes.
+
+Opening a shared map, or accepting an invitation, from a window that holds
+local work never replaces that document. The coordinator joins in place only
+when the window has an untouched, unsaved blank map. Otherwise it emits
+`sharedMapWindowRequested`. On macOS that opens a new Welcome-hosted window;
+elsewhere it starts a new process with `--open-shared-map <id>`.
+
 ## Two-peer network milestone
 
 The first executable milestone uses a loopback HTTP transport under

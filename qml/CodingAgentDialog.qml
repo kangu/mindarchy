@@ -7,14 +7,21 @@ Dialog {
     objectName: "codingAgentHandoffDialog"
     required property var settings
     modal: true
-    title: "Coding agent handoff"
+    title: "Coding Agent Handoff"
+    property bool confirmRotate: false
+    property string notice: ""
+    onClosed: { confirmRotate = false; notice = "" }
     contentItem: ColumnLayout {
         spacing: 14
         Label {
             Layout.fillWidth: true; wrapMode: Text.WordWrap
-            text: "Let Codex add concise progress and a final review to the current map. The receiver stays on this device and accepts local requests only."
+            text: "Let a local coding agent (such as Codex or Claude Code) add concise progress and a final review to the current map. The receiver stays on this device and accepts local requests only."
         }
-        Label { text: dialog.settings ? dialog.settings.stateText() : "Unavailable"; font.bold: true }
+        Label {
+            objectName: "codingAgentState"; font.bold: true
+            // stateText() is a method; reading the NOTIFY properties makes the binding refresh.
+            text: { if (!dialog.settings) return "Unavailable"; dialog.settings.enabled; dialog.settings.error; return dialog.settings.stateText() }
+        }
         Label { text: "Local endpoint"; opacity: 0.72 }
         TextField { Layout.fillWidth: true; readOnly: true; selectByMouse: true; text: dialog.settings ? dialog.settings.endpoint : "" }
         Label {
@@ -22,9 +29,23 @@ Dialog {
             text: "The sender reads its access credential from the operating system credential store; it is never shown here."
         }
         Label { Layout.fillWidth: true; visible: dialog.settings && dialog.settings.error.length > 0; color: "#ef7e79"; wrapMode: Text.WordWrap; text: dialog.settings ? dialog.settings.error : "" }
+        Label { Layout.fillWidth: true; visible: dialog.notice.length > 0; wrapMode: Text.WordWrap; text: dialog.notice }
         RowLayout {
             Layout.fillWidth: true
-            Button { text: "Rotate access"; enabled: dialog.settings && dialog.settings.enabled; onClicked: dialog.settings.rotateCredential() }
+            visible: dialog.confirmRotate
+            Label { Layout.fillWidth: true; wrapMode: Text.WordWrap; text: "Rotate access? Connected agents stop working until they read the new credential." }
+            Button { text: "Cancel"; onClicked: dialog.confirmRotate = false }
+            Button {
+                text: "Rotate"
+                onClicked: {
+                    dialog.confirmRotate = false
+                    dialog.notice = dialog.settings.rotateCredential() ? "A new access credential is stored. Restart connected agents so they pick it up." : ""
+                }
+            }
+        }
+        RowLayout {
+            Layout.fillWidth: true
+            Button { text: "Rotate access…"; enabled: dialog.settings && dialog.settings.enabled && !dialog.confirmRotate; onClicked: { dialog.notice = ""; dialog.confirmRotate = true } }
             Item { Layout.fillWidth: true }
             Button { text: "Done"; onClicked: dialog.close() }
             Button {

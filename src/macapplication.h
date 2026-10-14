@@ -4,6 +4,7 @@
 #include <QQmlEngine>
 #include <QLocalServer>
 #include <QLockFile>
+#include <QVariant>
 #include <QWindow>
 #include <memory>
 #include <vector>
@@ -56,6 +57,7 @@ private:
     void moveDocument(MacDocumentWindow *document, QQuickWindow *host);
     QQuickWindow *openDocument(const QString &path, const QString &theme, bool reuseWelcome, bool joinActiveTabGroup);
     bool prepareTabCommand();
+    QVariantList tabSnapshot() const;
     void command(const QString &action, const QString &path);
     QString m_directory, m_error;
     QQmlEngine m_qml;
@@ -69,5 +71,6 @@ private:
     bool m_quitting = false;
     bool m_restoringTabs = false;
     QTimer *m_tabTimer = nullptr;
+    QVariantList m_savedTabSnapshot;
     std::unique_ptr<mindarchy::HandoffServer> m_handoffServer;
 };

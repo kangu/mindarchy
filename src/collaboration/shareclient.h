@@ -15,6 +15,7 @@ class ShareClient : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool signedIn READ signedIn NOTIFY signedInChanged)
     Q_PROPERTY(QString accountName READ accountName NOTIFY signedInChanged)
+    Q_PROPERTY(QString displayName READ displayName NOTIFY signedInChanged)
 public:
     explicit ShareClient(QObject *parent = nullptr);
     ~ShareClient() override;
@@ -32,6 +33,7 @@ public:
     Q_INVOKABLE void invite(const QString &mapId, const QString &account, const QString &role);
     Q_INVOKABLE virtual void acceptInvite(const QString &token);
     Q_INVOKABLE virtual void fetchMapState(const QString &mapId);
+    Q_INVOKABLE virtual void members(const QString &mapId);
     Q_INVOKABLE QString mapState(const QString &mapId) const;
     void setNotificationDeviceId(const QString &deviceId) { m_notificationDeviceId = deviceId; }
     virtual void upsertMapSummary(const QVariantMap &summary);
@@ -40,6 +42,7 @@ public:
 
     virtual bool signedIn() const;
     virtual QString accountName() const;
+    virtual QString displayName() const;
     QString baseUrl() const { return m_baseUrl; }
     QNetworkCookieJar *cookieJar() const { return m_network->cookieJar(); }
 
@@ -56,6 +59,7 @@ signals:
     void inviteAccepted(QString mapId, QString role);
     void inviteSent();
     void invitationReady(const QString &code);
+    void membersReady(const QString &mapId, const QVariantList &members);
     void error(QString message);
 
 private:
@@ -77,6 +81,7 @@ private:
     QNetworkAccessManager *m_network = nullptr;
     bool m_signedIn = false;
     QString m_accountName;
+    QString m_displayName;
     QHash<QString, MapState> m_mapStates;
     QVariantList m_mapSummaries;
     QString m_notificationDeviceId;

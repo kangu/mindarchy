@@ -78,11 +78,14 @@ public:
         QSettings groupSettings(window->property("placementFile").toString(),QSettings::IniFormat);
         QSettings individual(placementFile,QSettings::IniFormat);
         std::unique_ptr<QSettings> defaults(AppIdentity::windowSettings());
+        bool individualChanged=false, defaultsChanged=false;
         for(const auto &key:groupSettings.allKeys()) {
-            individual.setValue(key,groupSettings.value(key));
-            defaults->setValue(key,groupSettings.value(key));
+            const auto value=groupSettings.value(key);
+            if(individual.value(key)!=value) { individual.setValue(key,value); individualChanged=true; }
+            if(defaults->value(key)!=value) { defaults->setValue(key,value); defaultsChanged=true; }
         }
-        individual.sync(); defaults->sync();
+        if(individualChanged) individual.sync();
+        if(defaultsChanged) defaults->sync();
     }
     bool load(const QString &path,const QString &theme) {
         const bool snapshot=path.endsWith(".recovery");
@@ -99,6 +102,7 @@ public:
         context.setContextProperty("sharedWindowManaged",true);
         context.setContextProperty("nativeCloseAvailable",QGuiApplication::platformName()=="cocoa" || QGuiApplication::platformName()=="windows");
         share=new ShareCoordinator(&engine,this);
+        QObject::connect(share,&ShareCoordinator::sharedMapWindowRequested,application,&MacApplication::openSharedMap,Qt::QueuedConnection);
         context.setContextProperty("share",share);
         context.setContextProperty("handoffSettings",application->m_handoffServer.get());
         window=application->m_openTarget ? application->m_openTarget.data() : application->createHost(&engine,share);
@@ -300,10 +304,12 @@ void MacApplication::start(const QStringList &files,bool fresh,const QString &th
     }
 #endif
     m_restoringTabs=true;
-    const auto paths=files.isEmpty()&&!fresh?DocumentSession::unfinishedPaths(m_directory):files;
-    for(const auto &path:paths) openExternal(path,theme);
-    if(m_documents.empty()) { auto *host=open({},theme); if(host && files.isEmpty() && !fresh) host->setProperty("welcomeVisible",true); }
-    if(files.isEmpty() && !fresh) {
+    // Maps left unfinished at the last quit are recovered whether or not the
+    // launch names a file. Requested files open on top; Welcome (or a blank
+    // map for --new) appears only when nothing else opens.
+    const auto recovered=fresh?QStringList():DocumentSession::unfinishedPaths(m_directory);
+    for(const auto &path:recovered) openExternal(path,theme);
+    if(!recovered.isEmpty()) {
         QSettings saved(m_directory+"/tabs.ini",QSettings::IniFormat);
         std::vector<MacDocumentWindow *> restoredOrder;
         for(const auto &value:saved.value("groups").toList()) {
@@ -326,9 +332,17 @@ void MacApplication::start(const QStringList &files,bool fresh,const QString &th
         const auto active=saved.value("activeDocument").toString();
         for(auto *d:m_documents) if(d->session->recoveryPath()==active) { activate(d->id); break; }
     }
+    for(const auto &path:files) openExternal(path,theme);
+    // A file that failed to open falls back to Welcome, which shows the error.
+    if(m_documents.empty()) { auto *host=open({},theme); if(host && !fresh) host->setProperty("welcomeVisible",true); }
     m_restoringTabs=false; updateTabs();
     m_tabTimer=new QTimer(this); m_tabTimer->setInterval(500);
-    connect(m_tabTimer,&QTimer::timeout,this,[this] { updateTabs(); saveTabs(); }); m_tabTimer->start();
+    // Geometry and sidebar state have no single change signal. Compare them in
+    // memory and write preferences only after they actually change.
+    connect(m_tabTimer,&QTimer::timeout,this,[this] {
+        if(tabSnapshot()==m_savedTabSnapshot) return;
+        updateTabs(); saveTabs();
+    }); m_tabTimer->start();
 }
 QQuickWindow *MacApplication::open(const QString &path,const QString &theme) {
     return openDocument(path,theme,true,false);
@@ -650,8 +664,29 @@ void MacApplication::updateTabs() {
         QVariantList entries;
         for(auto *peer:m_documents) if(peer->window==d->window) entries.append(QVariantMap{{"id",peer->id},{"title",peer->engine.documentName()},{"edited",peer->workspace->property("documentEdited").toBool()}});
         if(d->window->property("documentTabs").toList()!=entries) d->window->setProperty("documentTabs",entries);
-        d->window->setProperty("canMergeWindows",m_documents.size()>size_t(entries.size()));
+        const bool canMerge=m_documents.size()>size_t(entries.size());
+        if(d->window->property("canMergeWindows").toBool()!=canMerge) d->window->setProperty("canMergeWindows",canMerge);
     }
+}
+QVariantList MacApplication::tabSnapshot() const {
+    QVariantList groups; QSet<QQuickWindow *> seen; QString activeDocument;
+    for(auto *d:m_documents) {
+        if(d->workspace==activeWorkspace()) activeDocument=d->session->recoveryPath();
+        if(seen.contains(d->window)) continue;
+        seen.insert(d->window);
+        QVariantList tabs;
+        for(auto *peer:m_documents) if(peer->window==d->window)
+            tabs.append(QVariantMap{{"path",peer->session->recoveryPath()},
+                {"title",peer->engine.documentName()},
+                {"edited",peer->workspace->property("documentEdited").toBool()},
+                {"selected",peer->id==d->window->property("documentTabId").toLongLong()}});
+        groups.append(QVariantMap{{"tabs",tabs},
+            {"outline",d->window->property("outlineVisible").toBool()},
+            {"inspector",d->window->property("inspectorVisible").toBool()},
+            {"geometry",d->window->geometry()},
+            {"visibility",int(d->window->visibility())}});
+    }
+    return {groups, activeDocument};
 }
 void MacApplication::saveTabs() {
     if(m_restoringTabs || m_quitting) return;
@@ -673,6 +708,7 @@ void MacApplication::saveTabs() {
     saved.setValue("version",2); saved.setValue("groups",groups);
     for(auto *d:m_documents) if(d->workspace==activeWorkspace()) saved.setValue("activeDocument",d->session->recoveryPath());
     saved.sync();
+    m_savedTabSnapshot=tabSnapshot();
 }
 QQuickWindow *MacApplication::createHost(Engine *engine, ShareCoordinator *share) {
     auto *context=new QQmlContext(m_qml.rootContext(),this);

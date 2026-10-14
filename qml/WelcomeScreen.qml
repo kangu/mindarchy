@@ -15,7 +15,12 @@ FocusScope {
     readonly property color ink: host.ink
     readonly property color muted: host.muted
     readonly property color surface: ShellTheme.colors["#172129"] || "#172129"
-    readonly property color line: ShellTheme.colors["#2a3b46"] || "#2a3b46"
+    readonly property color line: ShellTheme.colors["#2a3943"] || "#2a3b46"
+    // Hover and card fills follow the shell theme; fallbacks keep the default look.
+    readonly property color hoverFill: ShellTheme.colors["#2a3d48"] || "#263a45"
+    readonly property color cardFill: ShellTheme.colors["#122029"] || "#14232b"
+    readonly property color cardHover: ShellTheme.colors["#1e2c36"] || "#1d3039"
+    readonly property color thumbFill: ShellTheme.colors["#111920"] || "#0d171d"
     readonly property int columns: width >= 1100 ? 3 : width >= 720 ? 2 : 1
 
     function refresh() {
@@ -173,7 +178,7 @@ FocusScope {
                             objectName: "welcomeBack"; visible: home.host.welcomeReturnDocumentId > 0
                             text: "← Back"; Accessible.name: "Return to the previous window"
                             focusPolicy: Qt.StrongFocus; onClicked: home.goBack()
-                            background: Rectangle { radius: 7; color: parent.hovered || parent.activeFocus ? "#263a45" : "transparent"; border.color: parent.activeFocus ? home.ink : home.line }
+                            background: Rectangle { radius: 7; color: parent.hovered || parent.activeFocus ? home.hoverFill : "transparent"; border.color: parent.activeFocus ? home.ink : home.line }
                             contentItem: Text { text: parent.text; color: home.ink; font.pixelSize: 12; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                             padding: 9
                         }
@@ -215,7 +220,7 @@ FocusScope {
                             Keys.onPressed: function(event) { home.navigate(event, clientTemplate, "new") }
                             onActiveFocusChanged: if (activeFocus) home.ensureVisible(clientTemplate)
                             onClicked: home.createTemplate("client-planner")
-                            background: Rectangle { radius: 7; color: clientTemplate.hovered ? "#263a45" : "transparent"; border.color: clientTemplate.activeFocus ? home.ink : home.line }
+                            background: Rectangle { radius: 7; color: clientTemplate.hovered ? home.hoverFill : "transparent"; border.color: clientTemplate.activeFocus ? home.ink : home.line }
                             contentItem: Text { text: clientTemplate.text; color: home.ink; font.pixelSize: 12; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                             padding: 11
                         }
@@ -225,7 +230,7 @@ FocusScope {
                             Keys.onPressed: function(event) { home.navigate(event, meetingTemplate, "new") }
                             onActiveFocusChanged: if (activeFocus) home.ensureVisible(meetingTemplate)
                             onClicked: home.createTemplate("meeting-agenda")
-                            background: Rectangle { radius: 7; color: meetingTemplate.hovered ? "#263a45" : "transparent"; border.color: meetingTemplate.activeFocus ? home.ink : home.line }
+                            background: Rectangle { radius: 7; color: meetingTemplate.hovered ? home.hoverFill : "transparent"; border.color: meetingTemplate.activeFocus ? home.ink : home.line }
                             contentItem: Text { text: meetingTemplate.text; color: home.ink; font.pixelSize: 12; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                             padding: 11
                         }
@@ -251,7 +256,7 @@ FocusScope {
                                 Accessible.name: "Open a local map file"; focusPolicy: Qt.StrongFocus
                                 Keys.onPressed: function(event) { home.navigate(event, openFile, "local") }
                                 onClicked: home.openDocument()
-                                background: Rectangle { radius: 5; color: openFile.activeFocus || openFile.hovered ? "#263a45" : "transparent"; border.color: openFile.activeFocus ? home.ink : home.line }
+                                background: Rectangle { radius: 5; color: openFile.activeFocus || openFile.hovered ? home.hoverFill : "transparent"; border.color: openFile.activeFocus ? home.ink : home.line }
                                 contentItem: Text { text: openFile.text; color: home.ink; font.pixelSize: 10; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                                 padding: 7
                             }
@@ -270,7 +275,7 @@ FocusScope {
                                 Keys.onPressed: function(event) { home.navigate(event, localRow, "local") }
                                 onActiveFocusChanged: if (activeFocus) home.ensureVisible(localRow)
                                 onClicked: if (map.available) home.openMap(map.path); else home.locateMissing(map.name)
-                                background: Rectangle { radius: 9; color: localRow.activeFocus || localRow.hovered ? "#1d3039" : "#14232b"; border.width: localRow.activeFocus ? 2 : 1; border.color: localRow.activeFocus ? home.ink : home.line }
+                                background: Rectangle { radius: 9; color: localRow.activeFocus || localRow.hovered ? home.cardHover : home.cardFill; border.width: localRow.activeFocus ? 2 : 1; border.color: localRow.activeFocus ? home.ink : home.line }
                                 contentItem: ColumnLayout {
                                     spacing: 8
                                     Image {
@@ -278,7 +283,7 @@ FocusScope {
                                         Layout.fillWidth: true; Layout.preferredHeight: 148
                                         source: localRow.map.available ? localRow.map.thumbnail : ""
                                         asynchronous: true; cache: true; fillMode: Image.PreserveAspectFit; mipmap: true
-                                        Rectangle { anchors.fill: parent; z: -1; radius: 5; color: "#0d171d" }
+                                        Rectangle { anchors.fill: parent; z: -1; radius: 5; color: home.thumbFill }
                                         Label {
                                             anchors.centerIn: parent
                                             visible: !localRow.map.available || parent.status === Image.Error
@@ -347,7 +352,7 @@ FocusScope {
                                 Keys.onPressed: function(event) { home.navigate(event, sharedRow, "shared") }
                                 onActiveFocusChanged: if (activeFocus) home.ensureVisible(sharedRow)
                                 onClicked: home.openShared(map)
-                                background: Rectangle { radius: 6; color: sharedRow.activeFocus || sharedRow.hovered ? "#263a45" : "transparent"; border.color: sharedRow.activeFocus ? home.ink : "transparent" }
+                                background: Rectangle { radius: 6; color: sharedRow.activeFocus || sharedRow.hovered ? home.hoverFill : "transparent"; border.color: sharedRow.activeFocus ? home.ink : "transparent" }
                                 contentItem: RowLayout {
                                     spacing: 10
                                     ColumnLayout {
@@ -370,7 +375,7 @@ FocusScope {
                             Accessible.name: "Open sharing sign-in"; focusPolicy: Qt.StrongFocus
                             Keys.onPressed: function(event) { home.navigate(event, signInShared, "shared") }
                             onClicked: home.host.openShareDialog()
-                            background: Rectangle { radius: 6; color: signInShared.hovered || signInShared.activeFocus ? "#263a45" : "transparent"; border.color: signInShared.activeFocus ? home.ink : home.line }
+                            background: Rectangle { radius: 6; color: signInShared.hovered || signInShared.activeFocus ? home.hoverFill : "transparent"; border.color: signInShared.activeFocus ? home.ink : home.line }
                             contentItem: Text { text: signInShared.text; color: home.ink; font.pixelSize: 11; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                             padding: 9
                         }

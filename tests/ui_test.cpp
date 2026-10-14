@@ -286,9 +286,16 @@ public:
             "                property string serverUrl: \"https://share.example\"\n"
             "                property var presets: [\"https://share.example\"]\n"
             "                property var sharedMaps: []\n"
+            "                property string displayName: \"ada\"\n"
+            "                property var members: [{accountId: \"acct_test\", name: \"ada\", role: \"owner\"}, {accountId: \"acct_bob\", name: \"bob\", role: \"viewer\", pending: true}]\n"
+            "                property var invited: []\n"
+            "                property bool disconnected: false\n"
             "                signal operationSucceeded(string action)\n"
             "                signal operationFailed(string message)\n"
             "                function refreshSharedMaps() {}\n"
+            "                function refreshMembers() {}\n"
+            "                function inviteOnMap(account, role) { invited = invited.concat([account + \":\" + role]) }\n"
+            "                function disconnectSharing() { disconnected = true }\n"
             "                function signOut() { signedIn = false; rememberedLogin = false }\n"
             "            }\n"
             "        \n"
@@ -308,6 +315,19 @@ public:
         QVERIFY(!invite->property("enabled").toBool());
         account->setProperty("text", "acct_friend");
         QVERIFY(invite->property("enabled").toBool());
+        QVERIFY(popup->findChild<QObject *>("shareMembers")->property("visible").toBool());
+        QVERIFY(QMetaObject::invokeMethod(account, "forceActiveFocus"));
+        QTest::keyClick(window, Qt::Key_Return);
+        QCOMPARE(mock->property("invited").toStringList(), QStringList{"acct_friend:editor"});
+        QCOMPARE(popup->property("pending").toString(), QString("invite"));
+        QMetaObject::invokeMethod(mock.data(), "operationSucceeded", Q_ARG(QString, "invite"));
+        QVERIFY(popup->property("feedback").toString().startsWith("acct_friend will see"));
+        account->setProperty("text", "acct_friend");
+        auto *stop = popup->findChild<QObject *>("shareStopSharing"); QVERIFY(stop);
+        QVERIFY(QMetaObject::invokeMethod(stop, "clicked"));
+        QVERIFY(!mock->property("disconnected").toBool());
+        QVERIFY(popup->property("confirmStop").toBool());
+        popup->setProperty("confirmStop", false);
         auto *code = popup->findChild<QObject *>("shareInvitationCode"); QVERIFY(code);
         QCOMPARE(code->property("text").toString(), QString("invite-test-code"));
         QVERIFY(code->property("visible").toBool());
@@ -693,6 +713,8 @@ public:
         QVERIFY(!canvas->editing()); document->select(meeting);
         auto *attendees=window->findChild<QQuickItem *>("meetingAttendees"); QVERIFY(attendees); QVERIFY(attendees->isVisible());
         attendees->forceActiveFocus(); type("Alex, Sam");
+        QCOMPARE(document->selectedMeeting().value("attendees").toString(),QString());
+        QTest::keyClick(window,Qt::Key_Return);
         QCOMPARE(document->selectedMeeting().value("attendees").toString(),QString("Alex, Sam"));
         if(qEnvironmentVariableIsSet("MINDMAP_MEETING_SCREENSHOT")) {
             canvas->fit(); QTest::qWait(250);
@@ -791,7 +813,8 @@ public:
         QTest::mouseMove(window,QPoint(window->width()/2,window->height()-100));
         for(const QString &name:{QString("fileMenuButton"),QString("addMenuButton"),QString("zoomPercentage"),QString("searchButton")}) {
             auto *button=window->findChild<QQuickItem *>(name); QVERIFY(button);
-            QCOMPARE(button->property("focusPolicy").toInt(),int(Qt::NoFocus));
+            // Keyboard-only focus: clicks never take focus from the canvas.
+            QCOMPARE(button->property("focusPolicy").toInt(),int(Qt::TabFocus));
             button->forceActiveFocus(); QTRY_VERIFY(button->hasActiveFocus());
             QVERIFY(!button->property("hovered").toBool());
             auto *background=qvariant_cast<QObject *>(button->property("background")); QVERIFY(background);
@@ -805,6 +828,15 @@ public:
         auto *background=qvariant_cast<QObject *>(search->property("background"));
         QCOMPARE(QQmlProperty(background,"border.width",qml->rootContext()).read().toReal(),1.);
         window->setProperty("searchOpen",false); canvas->forceActiveFocus();
+        // F6 moves keyboard focus to the toolbar and shows the focus ring there.
+        QTest::keyClick(window,Qt::Key_F6);
+        auto *file=window->findChild<QQuickItem *>("fileMenuButton");
+        QTRY_VERIFY(file->hasActiveFocus());
+        QCOMPARE(QQmlProperty(qvariant_cast<QObject *>(file->property("background")),"border.width",qml->rootContext()).read().toReal(),1.);
+        QTest::keyClick(window,Qt::Key_Right);
+        QTRY_VERIFY(!file->hasActiveFocus());
+        QTest::keyClick(window,Qt::Key_Escape);
+        QTRY_VERIFY(canvas->hasActiveFocus());
     }
     void documentHeaderTracksSaveAndEditing() {
         QTemporaryDir dir;
@@ -1324,15 +1356,11 @@ public:
         if(const auto path=qEnvironmentVariable("MINDARCHY_FILE_MENU_SCREENSHOT");!path.isEmpty()) {
             QTest::qWait(180); QVERIFY(window->grabWindow().save(path));
         }
-        document->setText(1,QStringLiteral("Unsaved map changes"));
+        // Quit is application-wide: the session asks every window to confirm.
+        QSignalSpy quitRequests(document, &Engine::quitRequested);
         quit->forceActiveFocus();
         QTest::keyClick(window,Qt::Key_Space);
-        auto *closeConfirmation=window->findChild<QObject *>("closeConfirmation"); QVERIFY(closeConfirmation);
-        QTRY_VERIFY(closeConfirmation->property("visible").toBool());
-        auto *cancelClose=window->findChild<QQuickItem *>("closeCancel"); QVERIFY(cancelClose);
-        QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,
-            cancelClose->mapToScene(QPointF(cancelClose->width()/2,cancelClose->height()/2)).toPoint());
-        QTRY_VERIFY(!closeConfirmation->property("visible").toBool());
+        QTRY_COMPARE(quitRequests.count(),1);
         QTest::keyClick(window,Qt::Key_Escape); QTRY_VERIFY(!menu->property("visible").toBool());
         button->forceActiveFocus(); QTest::keyClick(window,Qt::Key_Down);
         QTRY_VERIFY(menu->property("opened").toBool());
@@ -1489,6 +1517,9 @@ public:
         QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,point());
         QTRY_VERIFY(dialog->property("opened").toBool()); QVERIFY(!dialog->property("existing").toBool());
         field->setProperty("text","Design review"); QVERIFY(button("dateEntryCancel"));
+        // A modified entry asks before discarding; the second press discards.
+        QVERIFY(dialog->property("opened").toBool()); QVERIFY(dialog->property("confirmDiscard").toBool());
+        QVERIFY(button("dateEntryCancel"));
         QTRY_VERIFY(!dialog->property("opened").toBool()); QVERIFY(document->dateEntry(id,"2026-09-08").isEmpty());
         QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,point()); QTRY_VERIFY(dialog->property("opened").toBool());
         field->setProperty("text","Design review"); QVERIFY(button("dateEntrySave")); QTRY_VERIFY(!dialog->property("opened").toBool());
@@ -1849,8 +1880,15 @@ public:
         document->setThemeId("retro");
         QCOMPARE(notes->property("text").toString(), QString("Pending notes"));
         QCOMPARE(document->selectedNotes(), QString());
-        document->select(2);
+        const int original = document->selectedId();
+        const int other = original == 2 ? 3 : 2;
+        document->select(other);
         QCOMPARE(notes->property("text").toString(), document->selectedNotes());
+        // Switching nodes saves the draft to the node it was typed for.
+        document->select(original);
+        QCOMPARE(document->selectedNotes(), QString("Pending notes"));
+        document->undo();
+        QCOMPARE(document->selectedNotes(), QString());
     }
     void themesApplyThroughUiAndProtectDraft() {
         const int count = document->nodeCount();

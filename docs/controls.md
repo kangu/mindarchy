@@ -1,6 +1,6 @@
 # Mindarchy controls
 
-The prototype stores local versioned JSON documents. Large test fixtures are available through the `--nodes 1000` or `--nodes 10000` launch options. PNG exports the current canvas viewport, so use Fit map before exporting the whole visible map.
+The prototype stores local versioned JSON documents. Large test fixtures are available through the `--nodes 1000` or `--nodes 10000` launch options. PNG export renders the whole map, whatever the current viewport.
 
 ## Canvas
 
@@ -18,9 +18,9 @@ The prototype stores local versioned JSON documents. Large test fixtures are ava
 
 ## Editing
 
-One rich-text editor opens over the active title. Return commits; press Return again on the canvas to create a sibling. Tab commits and creates a child. Shift-Return adds a line break. Escape commits and returns focus to the canvas. IME composition is left to Qt while composing text. The editor’s B / I / U toolbar and Ctrl/Command-B / I / U format selected text (or the current word). Normal text selection, copying, pasting, and editor undo remain available inside the title and notes fields.
+One rich-text editor opens over the active title. Return commits; press Return again on the canvas to create a sibling. Tab commits and creates a child. Shift-Return adds a line break. Escape commits and returns focus to the canvas. IME composition is left to Qt while composing text. Ctrl/Command-B / I / U format selected text (or the current word). Normal text selection, copying, pasting, and editor undo remain available inside the title and notes fields.
 
-The Node inspector includes eight shapes, fixed-width wrapping, fill/border/branch/text colors, stroke styles and thickness, font family/face/size, text formatting and alignment. Style edits apply to all selected nodes as one undoable command; mixed values are labeled. Reset to theme clears custom styling and title formatting while keeping title content. The Node inspector also includes a task flag, completion state, folding and notes. Press **Apply notes** to save notes to the selected node before selecting another node. The outline selects nodes; double-click an outline row to edit.
+The Node inspector includes eight shapes, fixed-width wrapping, fill/border/branch/text colors, stroke styles and thickness, font family/face/size, text formatting and alignment. Style edits apply to all selected nodes as one undoable command; mixed values are labeled. Reset to theme clears custom styling and title formatting while keeping title content. The Node inspector is ordered as a header (the selected title and type, the selection count, or an empty-state hint), **Content** for a single node (type and its options, notes, links and resources, image placement and meeting details), a collapsible **Appearance** section that works on any selection with **Reset to theme** in its header, and actions (Edit title, Fold/Expand, and a red Delete branch button). Notes save automatically when the field loses focus or another node is selected. Meeting fields save when a field is left, and invalid dates or times show a hint. The outline selects nodes; double-click an outline row to edit. The outline is keyboard accessible: Tab into it, Up/Down select, Left folds, Right expands, Return edits and Escape returns to the canvas.
 
 ## Document and layout
 
@@ -44,7 +44,7 @@ The `ui_test` executable loads the actual application QML and drives its own win
 
 ## Themes
 
-Open Inspector → Themes. Click a preview or focus it and press Space to apply. The first four are Beach Day, Holographic, Retro and Arcade; Lab is the legacy option. Application is one undoable document action and persists through Save/Open. It keeps layout, zoom and hierarchy intact. Invalid/composing title drafts block application; pending notes remain available for Apply notes. Explicit rich-text colors are preserved.
+Open Inspector → Theme. Click a preview or focus it and press Space to apply. The first four are Beach Day, Holographic, Retro and Arcade; Lab is the legacy option. Application is one undoable document action and persists through Save/Open. It keeps layout, zoom and hierarchy intact. Invalid/composing title drafts block application; pending notes are kept and save automatically. Explicit rich-text colors are preserved.
 
 ## Toolbar icons
 
@@ -78,6 +78,8 @@ Signed integers and decimal values are accepted, with a dot or comma as the deci
 Normal app launches remember window size and position when the window closes. Placement is a local application preference, separate from mindmap documents. Startup checks the saved display identity and rectangle against currently available display work areas. If the display is missing, the saved rectangle is off-screen, or the saved dimensions are invalid, the app opens at the default size centered on the current primary/focused display, reduced to fit smaller screens.
 
 On macOS, window coordinates are restored directly; maximized/fullscreen launches retain the saved normal rectangle. Minimized geometry does not replace it. On Omarchy/Hyprland, floating windows are restored using the compositor's actual coordinates and display scale/reserved areas. Tiled windows stay under Hyprland's layout control, so their exact pixel rectangle may change with other windows. No global Hyprland rules are installed. Both current Lua dispatchers and legacy dispatch syntax are supported. If the compositor API is unavailable, normal compositor placement is used.
+
+Opening a map from Finder (double-click, Open With, or dropping it on the Dock icon) while Mindarchy is not running opens only that map. Welcome and a blank map are not created. Maps left unfinished at the last quit are also recovered, and the requested file opens on top. Welcome appears only when no file was requested and nothing needs recovery, or when the requested file cannot be opened. macOS delivers launch documents after the event loop starts, so startup waits for them until the app activates (at most 1.5 s).
 
 `--no-window-state` starts with defaults without updating the stored preference. Benchmark, screenshot and timed test launches also bypass placement persistence so test windows do not overwrite the user's preference. Multiple normal instances share the preference; the last one closed wins.
 
@@ -113,8 +115,8 @@ Search matches plain node titles, notes, and date-entry text, ignoring case and 
 
 ## Welcome screen
 
-The most recent available map receives keyboard focus; an empty history focuses New Map. Arrow keys move spatially through the grid and skip unavailable files. Tab and Shift+Tab cycle through New Map, Open Map and the available cards. Enter or Space activates the focused item. Home/End focus the first/last available card, and Escape focuses New Map. Command-N/Command-O on macOS (Ctrl-N/Ctrl-O elsewhere) open Welcome in a new window or open a map. The New Map button on Welcome starts a blank map in that window. Keyboard-focused cards scroll into view, and cancelling the file picker restores focus to the invoking control.
+New Map receives keyboard focus first. Arrow keys move spatially through the grid and skip unavailable files. Tab and Shift+Tab cycle through New Map, Open Map and the available cards. Enter or Space activates the focused item. Home/End focus the first/last available card, and Escape focuses New Map. Command-N/Command-O on macOS (Ctrl-N/Ctrl-O elsewhere) open Welcome in a new window or open a map. The New Map button on Welcome starts a blank map in that window. Keyboard-focused cards scroll into view, and cancelling the file picker restores focus to the invoking control.
 
 ## Header file menu
 
-The header’s File control groups New Map, Open Map, Save Map and Export as PNG in one dropdown. It uses a compact document-stack icon and follows the shell palette. The New Map command opens Welcome in a new window; the New Map button on Welcome begins a blank document. The menu supports arrow navigation, activation and Escape dismissal; invoking the welcome window commits pending title edits first.
+The header’s File control groups New Map, Open Map, Save Map, Export map as PNG and Quit (Exit on Windows) in one dropdown. Export renders the whole map offscreen, without selection handles or other overlays, and reports success or failure in a toast. Quit asks every open window to confirm unsaved changes. Press F6 to move keyboard focus to the toolbar; Left/Right move between buttons and Escape returns to the map. It uses a compact document-stack icon and follows the shell palette. The New Map command opens Welcome in a new window; the New Map button on Welcome begins a blank document. The menu supports arrow navigation, activation and Escape dismissal; invoking the welcome window commits pending title edits first.

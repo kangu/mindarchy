@@ -29,7 +29,7 @@ ColumnLayout {
     }
     RowLayout {
         Layout.fillWidth: true; spacing: 4
-        Label { text: "DATE"; Layout.fillWidth: true; color: (ShellTheme.colors["#94a9b7"] || "#94a9b7"); font.pixelSize: 10; font.letterSpacing: 1.5 }
+        Label { text: "DATE"; Layout.fillWidth: true; color: (ShellTheme.colors["#81939f"] || "#81939f"); font.pixelSize: 10; font.letterSpacing: 1.3; font.bold: true }
         Action {
             objectName: "dateNodeWeek"; iconName: "calendar-week"; text: "Week"; checked: panel.settings.view==="week"
             onClicked: { if(panel.commitEditor("")) controller.configureDateNode(controller.selectedId,"week",panel.settings.anchor) }

@@ -10,6 +10,7 @@
 #include "preview.h"
 #include "recentpreview.h"
 #include <QFileOpenEvent>
+#include <QEventLoop>
 #include <QProcess>
 #include <functional>
 #include "engine.h"
@@ -108,6 +109,7 @@ int main(int argc, char **argv) {
     parser.addOption({"theme", "Start with a theme ID and show Themes", "id"});
     parser.addOption({"document", "Open an .omm or legacy JSON document", "path"});
     parser.addOption({"share-server", "Server URL override for sharing", "url"});
+    parser.addOption({"open-shared-map", "Open a shared map from the sharing server", "map-id"});
     parser.addPositionalArgument("file", "Document to open (.omm or legacy .json)", "[file...]");
     parser.addOption({"render-preview", "Render a document without opening a window", "path"});
     parser.addOption({"preview-output", "PNG output for --render-preview", "path"});
@@ -168,6 +170,20 @@ int main(int argc, char **argv) {
         const auto launch=desktop.startOrForward(paths,parser.isSet("new"),parser.isSet("welcome"));
         if(launch==MacApplication::Launch::Forwarded) return 0;
         if(launch==MacApplication::Launch::Failed) { fprintf(stderr,"%s\n",qPrintable(desktop.error())); return 1; }
+        // Finder and `open` deliver launch documents as FileOpen events once the
+        // Cocoa event loop runs, i.e. after this point. Wait for them (until the
+        // app activates, bounded) so a file launch never creates Welcome first.
+        if(paths.isEmpty() && !parser.isSet("new") && !parser.isSet("welcome") && QGuiApplication::platformName()=="cocoa") {
+            QEventLoop settle;
+            QTimer limit; limit.setSingleShot(true);
+            QObject::connect(&limit,&QTimer::timeout,&settle,&QEventLoop::quit);
+            QObject::connect(&app,&QGuiApplication::applicationStateChanged,&settle,[&](Qt::ApplicationState state) {
+                if(state==Qt::ApplicationActive) settle.quit();
+            });
+            if(app.applicationState()!=Qt::ApplicationActive) { limit.start(1500); settle.exec(); }
+            QCoreApplication::processEvents();
+            paths.append(app.pendingFiles); app.pendingFiles.clear(); paths.removeDuplicates();
+        }
         app.openFile=[&](QString path) { desktop.openExternal(path); };
         app.requestQuit=[&] { return desktop.requestQuit(); };
         desktop.start(paths,parser.isSet("new"),parser.value("theme"));
@@ -252,12 +268,28 @@ int main(int argc, char **argv) {
         if(!QProcess::startDetached(QCoreApplication::applicationFilePath(), {"--welcome"}))
             fprintf(stderr,"Could not open a new welcome window\n");
     });
+    QObject::connect(&shareCoordinator,&ShareCoordinator::sharedMapWindowRequested,&app,[](const QString &serverUrl,const QString &mapId) {
+        if(!QProcess::startDetached(QCoreApplication::applicationFilePath(), {"--welcome","--share-server",serverUrl,"--open-shared-map",mapId}))
+            fprintf(stderr,"Could not open the shared map in a new window\n");
+    });
     qml.load(QUrl("qrc:/qml/Main.qml"));
     if (qml.rootObjects().isEmpty())
         return 1;
     auto *window = qobject_cast<QQuickWindow *>(qml.rootObjects().first());
     if(window && !startedWithFile && !parser.isSet("new") && !parser.isSet("nodes") && !parser.isSet("render-benchmark"))
         window->setProperty("welcomeVisible",true);
+    if(window) {
+        // Welcome stays up until a shared map opened from it (or from another
+        // window via --open-shared-map) hydrates this document.
+        QObject::connect(&shareCoordinator,&ShareCoordinator::sharedMapOpened,window,[window](const QString &,const QString &) {
+            window->setProperty("welcomeErrorText",QString());
+            window->setProperty("welcomeVisible",false);
+        });
+        QObject::connect(&shareCoordinator,&ShareCoordinator::operationFailed,window,[window](const QString &message) {
+            if(window->property("welcomeVisible").toBool()) window->setProperty("welcomeErrorText",message);
+        });
+        if(parser.isSet("open-shared-map")) shareCoordinator.joinSharedMap(parser.value("open-shared-map"));
+    }
     QSettings viewportSettings("Mindarchy", "Mindarchy");
     std::unique_ptr<ViewportState> viewportState;
     // Camera memory is independent of window geometry/session restoration.

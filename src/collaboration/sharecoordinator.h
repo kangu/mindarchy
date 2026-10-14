@@ -26,6 +26,8 @@ class ShareCoordinator : public QObject {
     Q_PROPERTY(QStringList presets READ presets CONSTANT)
     Q_PROPERTY(bool signedIn READ signedIn NOTIFY signedInChanged)
     Q_PROPERTY(QString accountName READ accountName NOTIFY signedInChanged)
+    Q_PROPERTY(QString displayName READ displayName NOTIFY signedInChanged)
+    Q_PROPERTY(QVariantList members READ members NOTIFY membersChanged)
     Q_PROPERTY(QString shareStatus READ shareStatus NOTIFY shareStatusChanged)
     Q_PROPERTY(QVariantList presence READ presence NOTIFY presenceChanged)
     Q_PROPERTY(QString mapId READ mapId NOTIFY mapChanged)
@@ -46,6 +48,8 @@ public:
     QStringList presets() const;
     bool signedIn() const;
     QString accountName() const;
+    QString displayName() const;
+    QVariantList members() const { return m_members; }
     QString shareStatus() const;
     QVariantList presence() const;
     QString mapId() const;
@@ -60,8 +64,14 @@ public:
     Q_INVOKABLE void inviteOnMap(const QString &account, const QString &role);
     Q_INVOKABLE void acceptInvite(const QString &token);
     Q_INVOKABLE void joinSharedMap(const QString &mapId);
+    // User-facing entry points: they join in place only when that cannot
+    // discard local work, and otherwise ask the host for a separate window.
+    Q_INVOKABLE void openSharedMap(const QString &mapId);
+    Q_INVOKABLE void acceptInvitation(const QString &token);
+    Q_INVOKABLE bool canReplaceCurrentDocument() const;
     Q_INVOKABLE void disconnectSharing();
     Q_INVOKABLE void refreshSharedMaps();
+    Q_INVOKABLE void refreshMembers();
     Q_INVOKABLE void clearSharedMapNotification(const QString &mapId);
     Q_INVOKABLE void dismissSharedMapNotifications();
 
@@ -86,6 +96,8 @@ signals:
     void recentSharedMapsChanged();
     void sharedMapOpened(const QString &mapId, const QString &title);
     void unreadSharedMapsChanged();
+    void sharedMapWindowRequested(const QString &serverUrl, const QString &mapId);
+    void membersChanged();
 
 private:
     void ensureSession();
@@ -97,6 +109,7 @@ private:
     QString m_legacyRecoveryPath;
     void handleLiveMessage(const QJsonObject &message);
     bool m_live = false;
+    bool m_acceptIntoNewWindow = false;
     QString m_epoch;
     quint64 m_revision = 0;
     QJsonObject m_baseline, m_visible;
@@ -134,6 +147,7 @@ private:
     CollaborationEngineBridge *m_bridge = nullptr;
     CollaborationSession *m_session = nullptr;
     QVariantList m_presence;
+    QVariantList m_members;
     QTimer m_debounce;
     QString m_invitationCode;
     QString m_mapId;

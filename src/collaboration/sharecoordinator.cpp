@@ -155,7 +155,16 @@ ShareCoordinator::ShareCoordinator(Engine *engine, ShareClient *client, ShareTra
         m_invitationCode = code;
         emit invitationCodeChanged();
     });
-    connect(m_client, &ShareClient::inviteSent, this, [this] { emit operationSucceeded("invite"); });
+    connect(m_client, &ShareClient::inviteSent, this, [this] { emit operationSucceeded("invite"); refreshMembers(); });
+    connect(m_client, &ShareClient::membersReady, this, [this](const QString &mapId, const QVariantList &list) {
+        if (mapId != m_mapId || list == m_members) return;
+        m_members = list;
+        emit membersChanged();
+    });
+    connect(this, &ShareCoordinator::mapChanged, this, [this] {
+        if (!m_members.isEmpty()) { m_members.clear(); emit membersChanged(); }
+        refreshMembers();
+    });
     connect(m_client, &ShareClient::mapCreated, this, &ShareCoordinator::handleMapCreated);
     connect(m_client, &ShareClient::inviteAccepted, this, &ShareCoordinator::handleInviteAccepted);
     connect(m_client, &ShareClient::mapStateReady, this, &ShareCoordinator::handleMapStateReady);
@@ -201,6 +210,8 @@ bool ShareCoordinator::rememberedLogin() const { return m_client->rememberedLogi
 bool ShareCoordinator::reconnecting() const { return m_client->reconnecting(); }
 
 bool ShareCoordinator::signedIn() const { return m_client->signedIn(); }
+
+QString ShareCoordinator::displayName() const { return m_client->displayName(); }
 
 QString ShareCoordinator::accountName() const { return m_client->accountName(); }
 
@@ -396,6 +407,10 @@ void ShareCoordinator::refreshSharedMaps() {
     m_client->maps();
 }
 
+void ShareCoordinator::refreshMembers() {
+    if (signedIn() && !m_mapId.isEmpty()) m_client->members(m_mapId);
+}
+
 void ShareCoordinator::clearSharedMapNotification(const QString &mapId) {
     markSharedMapRead(mapId);
 }
@@ -416,6 +431,23 @@ void ShareCoordinator::joinSharedMap(const QString &mapId) {
     m_transport->setBaseUrl(m_settings->serverUrl());
     m_transport->join(mapId);
     m_client->fetchMapState(mapId);
+}
+
+bool ShareCoordinator::canReplaceCurrentDocument() const {
+    return m_mapId.isEmpty() && m_engine->documentPath().isEmpty() && !m_engine->hasUnsavedChanges();
+}
+
+void ShareCoordinator::openSharedMap(const QString &mapId) {
+    if (mapId.isEmpty()) return;
+    if (mapId == m_mapId) { markSharedMapRead(mapId); return; }
+    if (canReplaceCurrentDocument()) { joinSharedMap(mapId); return; }
+    markSharedMapRead(mapId);
+    emit sharedMapWindowRequested(m_settings->serverUrl(), mapId);
+}
+
+void ShareCoordinator::acceptInvitation(const QString &token) {
+    m_acceptIntoNewWindow = !canReplaceCurrentDocument();
+    m_client->acceptInvite(token);
 }
 
 void ShareCoordinator::disconnectSharing() {
@@ -544,6 +576,7 @@ void ShareCoordinator::handleSignedIn() {
     }
     emit signedInChanged();
     emit recentSharedMapsChanged();
+    refreshMembers();
 }
 
 void ShareCoordinator::handleMapCreated(const QString &mapId) {
@@ -566,6 +599,13 @@ void ShareCoordinator::handleInviteAccepted(const QString &mapId, const QString 
     emit operationSucceeded("join");
     m_pendingMapInvitations.remove(mapId);
     markSharedMapRead(mapId);
+    const bool separateWindow = m_acceptIntoNewWindow && mapId != m_mapId;
+    m_acceptIntoNewWindow = false;
+    if (separateWindow) {
+        m_client->maps();
+        emit sharedMapWindowRequested(m_settings->serverUrl(), mapId);
+        return;
+    }
     m_role = role;
     attachMapId(mapId);
     ensureSession();
@@ -621,7 +661,8 @@ void ShareCoordinator::handleSharedMapEvent(const QJsonObject &event) {
         QVariantMap invitation{{"id", mapId},
                                {"name", event.value("name").toString().isEmpty()
                                             ? mapId : event.value("name").toString()},
-                               {"owner", event.value("owner").toString()},
+                               {"owner", event.value("ownerName").toString()},
+                               {"ownerId", event.value("owner").toString()},
                                {"role", event.value("role").toString()},
                                {"inviteToken", token}};
         const bool changed = !m_unreadSharedMapIds.contains(mapId);
@@ -636,7 +677,8 @@ void ShareCoordinator::handleSharedMapEvent(const QJsonObject &event) {
     QVariantMap summary{{"id", mapId},
                         {"name", event.value("name").toString().isEmpty()
                                      ? mapId : event.value("name").toString()},
-                        {"owner", event.value("owner").toString()},
+                        {"owner", event.value("ownerName").toString()},
+                        {"ownerId", event.value("owner").toString()},
                         {"role", event.value("role").toString()}};
     const bool unreadChanged = !m_unreadSharedMapIds.contains(mapId);
     m_knownSharedMapIds.insert(mapId);
@@ -731,7 +773,9 @@ void ShareCoordinator::handleTransportConnected() {
 void ShareCoordinator::handleRejected(const QString &code) {
     if(m_live) {
         if(code=="access_revoked") {if(m_session)m_session->markAccessRemoved();m_transport->leave();setShareStatus("Access removed · local changes retained");return;}
-        if(code=="storage_unavailable" || code=="quota_exceeded" || code=="invalid_message" || code=="upgrade_required") {setShareStatus("Changes saved locally · "+code);return;}
+        static const QHash<QString,QString> reasons{{"storage_unavailable","server storage unavailable"},{"quota_exceeded","server storage is full"},
+            {"invalid_message","server rejected an update"},{"upgrade_required","update Mindarchy to sync"}};
+        if(reasons.contains(code)) {setShareStatus("Changes saved on this device · "+reasons.value(code));return;}
     }
     if (code == QStringLiteral("counter_reuse")) {
         if (m_lastSubmitCounter == 0) return;

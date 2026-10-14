@@ -12,6 +12,13 @@ Dialog {
     property bool existing: false
     property string initialText: ""
     readonly property bool entryModified: opened && entry.text !== initialText
+    property bool confirmDiscard: false
+    // Errors raised before this dialog opened belong to other actions.
+    property string errorAtOpen: ""
+    function requestCancel() {
+        if (entryModified && !confirmDiscard) { confirmDiscard = true; return }
+        close()
+    }
     modal: true; closePolicy: Popup.NoAutoClose
     width: Math.min(400, parent.width - 32)
     x: (parent.width-width)/2; y: (parent.height-height)/2
@@ -29,30 +36,37 @@ Dialog {
     function saveEntry() {
         if(entry.text.trim().length && controller.setDateEntry(nodeId,day,entry.text)) close()
     }
-    onOpened: { entry.forceActiveFocus(); entry.selectAll() }
-    onClosed: canvas.forceActiveFocus()
+    onOpened: { errorAtOpen = controller.error; confirmDiscard = false; entry.forceActiveFocus(); entry.selectAll() }
+    onClosed: { confirmDiscard = false; canvas.forceActiveFocus() }
+    Shortcut { enabled: dialog.opened; sequences: ["Escape"]; onActivated: dialog.requestCancel() }
     contentItem: ColumnLayout {
         spacing: 12
         Label { text: "Shown when this day is hovered."; wrapMode: Text.Wrap; Layout.fillWidth: true }
         TextArea {
-            id: entry; objectName: "dateEntryText"; Layout.fillWidth: true; Layout.preferredHeight: 110
+            id: entry; objectName: "dateEntryText"
+            onTextChanged: dialog.confirmDiscard = false; Layout.fillWidth: true; Layout.preferredHeight: 110
             textFormat: TextEdit.PlainText; wrapMode: TextEdit.Wrap; selectByMouse: true
             placeholderText: "Add a detail for this date…"
             Keys.onPressed: function(event) {
                 if(inputMethodComposing) return
-                if(event.key===Qt.Key_Escape) { dialog.close(); event.accepted=true }
+                if(event.key===Qt.Key_Escape) { dialog.requestCancel(); event.accepted=true }
                 else if((event.key===Qt.Key_Return || event.key===Qt.Key_Enter) && (event.modifiers & (Qt.ControlModifier|Qt.MetaModifier))) {
                     dialog.saveEntry(); event.accepted=true
                 }
             }
         }
-        Label { visible: controller.error.length>0; text: controller.error; color: (ShellTheme.colors["#efaa96"] || "#efaa96"); wrapMode: Text.Wrap; Layout.fillWidth: true }
+        Label {
+            objectName: "dateEntryDiscardPrompt"; visible: dialog.confirmDiscard; Layout.fillWidth: true; wrapMode: Text.Wrap
+            text: "Discard your changes to this entry? Press Esc again to discard, or keep editing."
+            color: (ShellTheme.colors["#efaa96"] || "#efaa96")
+        }
+        Label { visible: controller.error.length>0 && controller.error !== dialog.errorAtOpen; text: controller.error; color: (ShellTheme.colors["#efaa96"] || "#efaa96"); wrapMode: Text.Wrap; Layout.fillWidth: true }
         RowLayout {
             Layout.fillWidth: true
             Button { objectName: "dateEntryRemove"; text: "Remove"; visible: dialog.existing
                 onClicked: { if(controller.setDateEntry(dialog.nodeId,dialog.day,"")) dialog.close() } }
             Item { Layout.fillWidth: true }
-            Button { objectName: "dateEntryCancel"; text: "Cancel"; onClicked: dialog.close() }
+            Button { objectName: "dateEntryCancel"; text: dialog.confirmDiscard ? "Discard" : "Cancel"; onClicked: dialog.confirmDiscard ? dialog.close() : dialog.requestCancel() }
             Button { objectName: "dateEntrySave"; text: "Save"; enabled: entry.text.trim().length>0; onClicked: dialog.saveEntry() }
         }
     }

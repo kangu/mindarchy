@@ -3,6 +3,7 @@
 #include "canvasshortcuts.h"
 #include "searchmatch.h"
 #include "drawing.h"
+#include "preview.h"
 using namespace MapDrawing;
 #include <QAbstractTextDocumentLayout>
 #include <QClipboard>
@@ -696,7 +697,7 @@ QSGNode *MindCanvas::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
         painter.setOpacity(1.);
         for (const auto &l : m_labels)
             painter.drawImage(l.rect, l.image);
-        if (m_dragging && !m_dropLine.isNull()) {
+        if ((m_dragging || m_creationDragged) && !m_dropLine.isNull()) {
             painter.setPen(QPen(QColor("#f3cc79"),2./m_zoom));
             painter.drawLine(m_dropLine);
         }
@@ -834,7 +835,7 @@ QSGNode *MindCanvas::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
             v.g=uchar(v.g*.18+m_canvasColor.green()*.82); v.b=uchar(v.b*.18+m_canvasColor.blue()*.82);
         }
     }
-    if (m_dragging && !m_dropLine.isNull()) {
+    if ((m_dragging || m_creationDragged) && !m_dropLine.isNull()) {
         line(vertices,m_dropLine.p1(),m_dropLine.p2(),2./m_zoom,QColor("#f3cc79"));
     } else if (m_dragging && m_dropParent >= 0 && m_target.contains(m_dropParent)) {
         QRectF r = displayRect(m_dropParent).adjusted(-6, -6, 6, 6);
@@ -1088,14 +1089,12 @@ void MindCanvas::endEdit() {
 bool MindCanvas::exportPng(QString path) {
     if (path.startsWith("file:"))
         path = QUrl(path).toLocalFile();
-    auto result = grabToImage();
-    if (!result)
-        return false;
-    connect(result.data(), &QQuickItemGrabResult::ready, this, [this, result, path] {
-        bool ok = result->saveToFile(path);
-        emit exportFinished(path, ok);
-    });
-    return true;
+    // Render the whole map offscreen: the export must not depend on the
+    // current viewport or include interactive overlays (handles, avatars).
+    const bool ok = m_engine && !path.isEmpty() &&
+        renderMapPreview(*m_engine, QSize(4096, 4096)).save(path, "PNG");
+    QTimer::singleShot(0, this, [this, path, ok] { emit exportFinished(path, ok); });
+    return ok;
 }
 int MindCanvas::hit(QPointF p, bool excludeDrag) const {
     QPointF w = mapToWorld(p);
@@ -1166,8 +1165,33 @@ QPolygonF MindCanvas::creationPreview() const {
                     m_engine->branchStyle()=="Angular" || m_engine->layout()=="Compact",
                     m_engine->layout()!="Horizontal",m_zoom*(window()?window()->effectiveDevicePixelRatio():1));
 }
+void MindCanvas::updateCreationSlot() {
+    m_creationBefore=-1; m_dropLine={};
+    if(!m_engine || m_engine->manual() || m_creatingParent<0 || !m_creationDragged) return;
+    QVector<int> siblings;
+    for(int id:m_engine->nodes().value(m_creatingParent).children)
+        if(m_target.contains(id)) siblings.append(id);
+    if(siblings.isEmpty()) return;
+    const bool vertical=m_engine->layout()=="Vertical";
+    const qreal cursor=vertical ? m_creationEnd.x() : m_creationEnd.y();
+    for(int id:siblings) {
+        const auto center=displayRect(id).center();
+        if(cursor<(vertical ? center.x() : center.y())) { m_creationBefore=id; break; }
+    }
+    const QRectF r=displayRect(m_creationBefore>=0 ? m_creationBefore : siblings.last());
+    const qreal offset=6./m_zoom;
+    if(vertical) {
+        const qreal x=m_creationBefore>=0 ? r.left()-offset : r.right()+offset;
+        m_dropLine=QLineF(QPointF(x,r.top()),QPointF(x,r.bottom()));
+    } else {
+        const qreal y=m_creationBefore>=0 ? r.top()-offset : r.bottom()+offset;
+        m_dropLine=QLineF(QPointF(r.left(),y),QPointF(r.right(),y));
+    }
+    m_hint="Release to add the child here";
+}
 void MindCanvas::cancelCreation() {
-    m_creatingParent=-1; m_creationDragged=false;
+    m_creatingParent=-1; m_creationDragged=false; m_creationBefore=-1; m_dropLine={};
+    m_hint="Click to select · double-click to edit · Tab adds a child";
     unsetCursor(); emit interactionChanged(); refresh();
 }
 void MindCanvas::mouseUngrabEvent() {
@@ -1347,6 +1371,7 @@ void MindCanvas::mouseMoveEvent(QMouseEvent *e) {
     if(m_creatingParent>=0) {
         m_creationDragged |= QLineF(m_press,p).length()>=QGuiApplication::styleHints()->startDragDistance();
         m_creationEnd=mapToWorld(p); m_last=p;
+        updateCreationSlot();
         emit interactionChanged(); refresh(); e->accept(); return;
     }
     if (m_panning) {
@@ -1392,10 +1417,12 @@ void MindCanvas::mouseReleaseEvent(QMouseEvent *e) {
         const bool accepted=e->button()==Qt::LeftButton && boundingRect().contains(e->position()) &&
             (dragged || creationHandleRect().contains(e->position()));
         const QPointF destination=mapToWorld(e->position());
+        const int before=dragged ? m_creationBefore : -1;
+        const bool manual=m_engine->manual();
         cancelCreation();
         if(accepted) {
             m_animating=false; m_animationTimer.stop();
-            m_engine->addChildFromPointer(parent,dragged ? std::optional<QPointF>(destination) : std::nullopt);
+            m_engine->addChildFromPointer(parent,dragged && manual ? std::optional<QPointF>(destination) : std::nullopt,before);
         }
         e->accept(); return;
     }

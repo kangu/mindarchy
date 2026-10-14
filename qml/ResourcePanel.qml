@@ -11,7 +11,7 @@ ColumnLayout {
     readonly property bool editingResource: resourceDialog.opened
     spacing: 8
     enabled: controller.selection.length === 1
-    Label { text: "LINKS & RESOURCES"; color: ShellTheme.colors["#94a9b7"] || "#94a9b7"; font.pixelSize: 10; font.letterSpacing: 1.5 }
+    Label { text: "LINKS & RESOURCES"; color: ShellTheme.colors["#81939f"] || "#81939f"; font.pixelSize: 10; font.letterSpacing: 1.3; font.bold: true }
     Label {
         visible: controller.selectedResources.length === 0
         text: "Keep references with this idea."; wrapMode: Text.WordWrap; Layout.fillWidth: true
@@ -63,6 +63,8 @@ ColumnLayout {
         property int nodeId: -1
         property int resourceIndex: -1
         property string kind: "url"
+        property string errorAtOpen: ""
+        onOpened: errorAtOpen = controller.error
         title: (resourceIndex < 0 ? "Add " : "Edit ") + (kind === "file" ? "file reference" : "web link")
         modal: true; width: parent ? Math.max(0, Math.min(480,parent.width-40)) : 480
         x: parent ? (parent.width-width)/2 : 0; y: parent ? (parent.height-height)/2 : 0
@@ -80,7 +82,7 @@ ColumnLayout {
                 Button { visible: resourceDialog.kind === "file"; text: "Browse…"; onClicked: filePicker.open() }
             }
             Label { visible: resourceDialog.kind === "file"; text: "The file is linked, not embedded. Move it with the mind map to keep the reference available."; wrapMode: Text.WordWrap; Layout.fillWidth: true; font.pixelSize: 12 }
-            Label { text: controller.error; visible: text.length>0; wrapMode: Text.WordWrap; Layout.fillWidth: true; color: ShellTheme.colors["#f08b83"] || "#f08b83" }
+            Label { text: controller.error; visible: text.length>0 && text !== resourceDialog.errorAtOpen; wrapMode: Text.WordWrap; Layout.fillWidth: true; color: ShellTheme.colors["#f08b83"] || "#f08b83" }
             RowLayout {
                 Item { Layout.fillWidth: true }
                 Button { text: "Cancel"; onClicked: resourceDialog.close() }

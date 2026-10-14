@@ -470,7 +470,7 @@ void Engine::select(int id, bool extend) {
     m_selected = id;
     emit changed();
 }
-void Engine::add(int parent, int after, QString kind, QString dateView, std::optional<QPointF> position, bool emptyText, bool createCheckpoint, bool requestEdit, const MapNode *inheritFrom, QString initialText) {
+void Engine::add(int parent, int after, QString kind, QString dateView, std::optional<QPointF> position, bool emptyText, bool createCheckpoint, bool requestEdit, const MapNode *inheritFrom, QString initialText, int before) {
     if (position && (!std::isfinite(position->x()) || !std::isfinite(position->y()) ||
         std::abs(position->x()) > 1e5 || std::abs(position->y()) > 1e5)) return;
     if (!m_nodes.contains(parent))
@@ -504,6 +504,8 @@ void Engine::add(int parent, int after, QString kind, QString dateView, std::opt
     int index = children.indexOf(after);
     if (index >= 0)
         children.insert(index + 1, n.id);
+    else if (const int beforeIndex = children.indexOf(before); beforeIndex >= 0)
+        children.insert(beforeIndex, n.id);
     else
         children.append(n.id);
     m_nodes[parent].folded = false;
@@ -593,8 +595,11 @@ bool Engine::buildMeetingAgenda() {
     select(1);
     return true;
 }
-void Engine::addChildFromPointer(int parent, std::optional<QPointF> position) {
-    add(parent, -1, "text", "week", position, true);
+void Engine::addChildFromPointer(int parent, std::optional<QPointF> position, int beforeSibling) {
+    // Free placement applies only in manual layout. Auto layout uses the sibling
+    // the pointer sits in front of; -1 appends.
+    if (!m_manual) position.reset();
+    add(parent, -1, "text", "week", position, true, true, true, nullptr, {}, beforeSibling);
 }
 void Engine::addSibling() {
     if (!m_nodes.contains(m_selected))
@@ -753,17 +758,19 @@ bool Engine::splitSelectedIntoSentences() {
     emit changed();
     return true;
 }
-void Engine::setNotes(QString text) {
-    if (!m_nodes.contains(m_selected))
+void Engine::setNotes(QString text) { setNodeNotes(m_selected, text); }
+
+void Engine::setNodeNotes(int id, QString text) {
+    if (!m_nodes.contains(id))
         return;
-    if (m_nodes[m_selected].notes == text)
+    if (m_nodes[id].notes == text)
         return;
     if (text.size() > MaxText) {
         fail("Notes exceed 16,384 characters.");
         return;
     }
     checkpoint();
-    m_nodes[m_selected].notes = text;
+    m_nodes[id].notes = text;
     emit changed();
 }
 void Engine::navigate(QString direction, bool extend) {
@@ -1893,14 +1900,16 @@ bool Engine::addMeetingTemplate() {
     m_nodes.insert(meeting.id,meeting); m_nodes[parent].children.append(meeting.id); m_nodes[parent].folded=false;
     m_selected=note; m_selection={note}; rebuild(); emit editRequested(note); return true;
 }
-bool Engine::updateMeeting(QString date,QString time,QString attendees) {
-    if(!m_nodes.contains(m_selected) || m_nodes[m_selected].meeting.isEmpty()) return false;
+bool Engine::updateMeeting(QString date,QString time,QString attendees) { return updateNodeMeeting(m_selected,date,time,attendees); }
+
+bool Engine::updateNodeMeeting(int id,QString date,QString time,QString attendees) {
+    if(!m_nodes.contains(id) || m_nodes[id].meeting.isEmpty()) return false;
     if(!QDate::fromString(date,Qt::ISODate).isValid() || date!=QDate::fromString(date,Qt::ISODate).toString(Qt::ISODate) ||
        (!time.isEmpty() && (!QTime::fromString(time,"HH:mm").isValid() || time!=QTime::fromString(time,"HH:mm").toString("HH:mm"))) || attendees.size()>4096)
         return fail("Use YYYY-MM-DD, optional HH:mm, and up to 4,096 characters for attendees.");
     const QVariantMap details{{"date",date},{"time",time},{"attendees",attendees}};
-    if(m_nodes[m_selected].meeting==details) return true;
-    checkpoint(); m_nodes[m_selected].meeting=details; rebuild(); return true;
+    if(m_nodes[id].meeting==details) return true;
+    checkpoint(); m_nodes[id].meeting=details; rebuild(); return true;
 }
 
 

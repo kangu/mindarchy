@@ -21,7 +21,7 @@ ColumnLayout {
     }
     component Section: Label {
         Layout.fillWidth: true; topPadding: 10
-        color: (ShellTheme.colors["#94a9b7"] || "#94a9b7"); font.pixelSize: 10; font.letterSpacing: 1.5
+        color: (ShellTheme.colors["#81939f"] || "#81939f"); font.pixelSize: 10; font.letterSpacing: 1.3; font.bold: true
     }
     component Choice: ColumnLayout {
         required property string label
@@ -80,7 +80,15 @@ ColumnLayout {
         ColorPicker { id: picker; title: fieldRow.label + " color"
             onAccepted: panel.apply(fieldRow.field, selectedColor.toString()) }
     }
-    Section { text: "SHAPE" }
+    RowLayout {
+        Layout.fillWidth: true
+        Section { text: "SHAPE & SIZE"; Layout.fillWidth: true }
+        Button {
+            objectName: "style-reset"; text: "Reset to theme"; flat: true; font.pixelSize: 11; Layout.alignment: Qt.AlignBottom
+            ToolTip.visible: hovered; ToolTip.text: "Clear custom appearance and title formatting on selected nodes"
+            onClicked: { if(panel.commitEditor("")) controller.resetNodeStyle() }
+        }
+    }
     Choice { label: "Node shape"; field: "shape"; choices: [
         {label:"Line",value:3}, {label:"Embedded",value:6}, {label:"Rectangle",value:1},
         {label:"Rounded",value:0}, {label:"Pill",value:2}, {label:"Cloud",value:5},
@@ -92,9 +100,14 @@ ColumnLayout {
         checked: panel.values.width > 0
         onClicked: panel.apply("width", checked ? Math.max(70,Math.min(1200,panel.values.actualWidth)) : 0)
     }
-    NumberField { visible: !panel.calendarNode; label: "Width (px)"; field: "width"; minimum: 70; maximum: 1200; enabled: panel.values.width > 0 }
+    NumberField { visible: !panel.calendarNode && (panel.values.width > 0 || panel.mixed("width")); label: "Width (px)"; field: "width"; minimum: 70; maximum: 1200; enabled: panel.values.width > 0 }
+    Section { text: "FILL & BORDER" }
+    Label {
+        visible: panel.bare; Layout.fillWidth: true; wrapMode: Text.WordWrap
+        text: "Line and Embedded shapes have no fill or border."
+        color: (ShellTheme.colors["#94a9b7"] || "#94a9b7"); font.pixelSize: 11
+    }
     ColorField { label: "Fill"; field: "fill"; enabled: !panel.bare }
-    Section { text: "BORDER" }
     Choice { label: "Stroke"; field: "borderStyle"; enabled: !panel.bare
         choices: [{label:"Solid",value:1},{label:"Dashed",value:2},{label:"Dotted",value:3}] }
     NumberField { label: "Thickness (px)"; field: "borderWidth"; enabled: !panel.bare }
@@ -118,7 +131,7 @@ ColumnLayout {
     }
     NumberField { label: "Thickness (px)"; field: "branchWidth" }
     ColorField { label: "Branch"; field: "branch" }
-    Section { text: "FONT" }
+    Section { text: "TEXT" }
     ComboBox {
         objectName: "style-fontFamily"; Layout.fillWidth: true; model: controller.fontFamilies; editable: true
         currentIndex: model.indexOf(panel.values.fontFamily)
@@ -162,10 +175,5 @@ ColumnLayout {
     Choice { label: "Alignment"; field: "alignment"; choices: [
         {label:"Left",value:0},{label:"Center",value:1},{label:"Right",value:2},{label:"Justified",value:3}] }
     ColorField { label: "Text"; field: "textColor" }
-    Button {
-        objectName: "style-reset"; Layout.fillWidth: true; text: "Reset to theme"
-        ToolTip.visible: hovered; ToolTip.text: "Clear custom appearance and title formatting on selected nodes"
-        onClicked: { if(panel.commitEditor("")) controller.resetNodeStyle() }
-    }
     }
 }

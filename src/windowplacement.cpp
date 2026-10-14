@@ -216,17 +216,19 @@ void WindowPlacement::captureHypr(const QByteArray &data) {
     }
 }
 void WindowPlacement::save() {
+    bool changed=false;
     for (const char *property : {"outlineVisible", "inspectorVisible"}) {
         const auto value=m_window->property(property);
-        if (value.isValid())
-            m_settings->setValue(QStringLiteral("panels/v1/")+QString::fromLatin1(property),value.toBool());
+        if (!value.isValid()) continue;
+        const auto key=QStringLiteral("panels/v1/")+QString::fromLatin1(property);
+        if(m_settings->value(key)!=value.toBool()) { m_settings->setValue(key,value.toBool()); changed=true; }
     }
-    m_settings->sync();
-    if(m_restorePending || m_settling) return;
+    if(m_restorePending || m_settling) { if(changed) m_settings->sync(); return; }
     if(m_hyprland) captureHypr(hypr({"-j","clients"})); else captureQt();
-    if(m_current.value("rect").toRect().isValid()) {
-        m_settings->setValue("windowPlacement/v1",m_current); m_settings->sync();
+    if(m_current.value("rect").toRect().isValid() && m_settings->value("windowPlacement/v1").toMap()!=m_current) {
+        m_settings->setValue("windowPlacement/v1",m_current); changed=true;
     }
+    if(changed) m_settings->sync();
 }
 bool WindowPlacement::eventFilter(QObject *object, QEvent *event) {
     if(object==m_window) {

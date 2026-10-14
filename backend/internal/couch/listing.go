@@ -17,6 +17,8 @@ type MapSummary struct {
 	Name  string
 	Owner protocol.AccountID
 	ACL   map[string]string
+	// OwnerName is filled by the HTTP layer from the account directory.
+	OwnerName string `json:"OwnerName,omitempty"`
 }
 
 // Legacy heads store JSON as base64 payload. Decode only head records during

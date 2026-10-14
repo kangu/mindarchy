@@ -106,6 +106,7 @@ class Engine : public QObject {
     Q_INVOKABLE QVariantMap templateCalendar(QString anchor = {}, int monthOffset = 0) const;
     Q_INVOKABLE bool addNodeTemplate(QString templateId, QString weekDate);
     Q_INVOKABLE bool updateMeeting(QString date, QString time, QString attendees);
+    Q_INVOKABLE bool updateNodeMeeting(int id, QString date, QString time, QString attendees);
     Q_INVOKABLE void addDateNode(QString view);
     Q_INVOKABLE bool setNodeKind(int id, QString kind);
     Q_INVOKABLE bool configureDateNode(int id, QString view, QString anchor);
@@ -178,7 +179,7 @@ class Engine : public QObject {
     Q_INVOKABLE bool copyBranches();
     Q_INVOKABLE bool pasteBranches();
     Q_INVOKABLE void addChild();
-    void addChildFromPointer(int parent, std::optional<QPointF> position = {});
+    void addChildFromPointer(int parent, std::optional<QPointF> position = {}, int beforeSibling = -1);
     Q_INVOKABLE void addSibling();
     Q_INVOKABLE void removeSelected();
     Q_INVOKABLE void toggleFold();
@@ -189,6 +190,7 @@ class Engine : public QObject {
     QSizeF previewTextSize(int id, const QString &text) const;
     Q_INVOKABLE void selectMany(QVariantList ids, bool extend = false);
     Q_INVOKABLE void setNotes(QString text);
+    Q_INVOKABLE void setNodeNotes(int id, QString text);
     Q_INVOKABLE void navigate(QString direction, bool extend = false);
     Q_INVOKABLE void undo();
     Q_INVOKABLE void redo();
@@ -268,7 +270,7 @@ class Engine : public QObject {
     void restore(const State &state);
     void checkpoint();
     void rebuild();
-    void add(int parent, int after = -1, QString kind = "text", QString dateView = "week", std::optional<QPointF> position = {}, bool emptyText = false, bool createCheckpoint = true, bool requestEdit = true, const MapNode *inheritFrom = nullptr, QString initialText = {});
+    void add(int parent, int after = -1, QString kind = "text", QString dateView = "week", std::optional<QPointF> position = {}, bool emptyText = false, bool createCheckpoint = true, bool requestEdit = true, const MapNode *inheritFrom = nullptr, QString initialText = {}, int before = -1);
     bool fail(const QString &error);
     // One entry per current node; font15, zero document margin and renderer padding
     // are fixed measurement constants. Text and task changes replace the entry.

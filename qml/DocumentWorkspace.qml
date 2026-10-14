@@ -59,6 +59,7 @@ FocusScope {
     signal closeApproved()
     signal closeCancelled()
     property string exportStatus: ""
+    property bool exportFailed: false
     readonly property bool documentEdited: controller.edited ||
         (canvas.editing && editor.text !== editor.initialText) ||
         (notes.loadedId === controller.selectedId && notes.text !== notes.loadedNotes) || dateDialog.entryModified
@@ -99,8 +100,7 @@ FocusScope {
         quitPending = quitting
         forgetOnClose = forget
         if (!commitEditor("")) { cancelClose(); return }
-        if (notes.loadedId === controller.selectedId && notes.text !== notes.loadedNotes)
-            controller.setNotes(notes.text)
+        notes.commitNotes()
         if (controller.hasUnsavedChanges()) {
             if (typeof nativeCloseAvailable !== "undefined" && nativeCloseAvailable)
                 controller.nativeCloseRequested()
@@ -136,8 +136,7 @@ FocusScope {
     }
     function saveDocument(closing) {
         if (!commitEditor("")) { if (closing) cancelClose(); return }
-        if (notes.loadedId === controller.selectedId && notes.text !== notes.loadedNotes)
-            controller.setNotes(notes.text)
+        notes.commitNotes()
         if (controller.documentPath().length > 0) {
             var saved = controller.save(controller.documentPath())
             if (closing) { if (saved) approveClose(); else cancelClose() }
@@ -162,6 +161,7 @@ FocusScope {
     readonly property color ink: (ShellTheme.colors["#e0e9ee"] || "#e0e9ee")
     readonly property color muted: (ShellTheme.colors["#81939f"] || "#81939f")
     readonly property color accent: (ShellTheme.colors["#70d8c4"] || "#70d8c4")
+    readonly property color danger: (ShellTheme.colors["#f08b83"] || "#f08b83")
     function localPath(url) {
         var s = decodeURIComponent(url.toString())
         if (s.indexOf("file://") === 0) s = s.substring(7)
@@ -233,13 +233,21 @@ FocusScope {
         display: AbstractButton.IconOnly
     }
     component ZoomMenuItem: MenuItem {
+        id: zoomItem
+        property string hint: ""
         width: parent.width
         highlighted: hovered || activeFocus
         icon.color: window.ink
+        Label { anchors.right: parent.right; anchors.rightMargin: 12; anchors.verticalCenter: parent.verticalCenter; text: zoomItem.hint; color: window.muted; font.pixelSize: 11 }
     }
+    // Reachable from the keyboard (F6, then Left/Right or Tab) without taking
+    // focus from the canvas on mouse clicks.
     component ToolbarButton: IconButton {
-        focusPolicy: Qt.NoFocus
-        showFocusFeedback: false
+        focusPolicy: Qt.TabFocus
+        showFocusFeedback: activeFocus && (focusReason === Qt.TabFocusReason || focusReason === Qt.BacktabFocusReason)
+        Keys.onRightPressed: { var next = nextItemInFocusChain(true); if (next) next.forceActiveFocus(Qt.TabFocusReason) }
+        Keys.onLeftPressed: { var previous = nextItemInFocusChain(false); if (previous) previous.forceActiveFocus(Qt.BacktabFocusReason) }
+        Keys.onEscapePressed: canvas.forceActiveFocus()
         implicitWidth: window.width < 800 ? 32 : 36
         implicitHeight: implicitWidth
     }
@@ -311,6 +319,7 @@ FocusScope {
     Shortcut { enabled: window.visible && window.enabled && (typeof sharedWindowManaged === "undefined" || !sharedWindowManaged); sequences: [StandardKey.Close]; onActivated: window.requestClose(true, false) }
     Shortcut { enabled: window.visible && window.enabled && (typeof sharedWindowManaged === "undefined" || !sharedWindowManaged); sequences: [StandardKey.New]; onActivated: controller.newDocumentRequested() }
     Shortcut { enabled: window.visible && window.enabled; sequences: [StandardKey.Find]; onActivated: window.openSearch() }
+    Shortcut { objectName: "focusToolbarShortcut"; enabled: window.visible && window.enabled && !window.modalInteraction; sequences: ["F6"]; onActivated: fileButton.forceActiveFocus(Qt.TabFocusReason) }
     Shortcut { enabled: window.visible && window.enabled; sequences: [StandardKey.Quit]; onActivated: controller.quitRequested() }
     Shortcut { enabled: window.visible && window.enabled; sequences: [StandardKey.Open]; onActivated: openDialog.open() }
     Shortcut { enabled: window.visible && window.enabled; sequences: [StandardKey.Save]; onActivated: window.saveDocument(false) }
@@ -330,7 +339,7 @@ FocusScope {
         x: Math.max(12, parent.width - width - 20); y: 18
         width: Math.min(420, parent.width - 24); padding: 14
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-        background: Rectangle { radius: 12; color: ShellTheme.colors["#14242f"] || "#14242f"; border.color: ShellTheme.colors["#31505e"] || "#31505e" }
+        background: Rectangle { radius: 12; color: ShellTheme.colors["#17232c"] || "#14242f"; border.color: ShellTheme.colors["#35505a"] || "#31505e" }
         contentItem: RowLayout {
             spacing: 12
             Label { Layout.fillWidth: true; elide: Text.ElideRight; text: "Coding update · " + window.codingUpdateTitle }
@@ -376,13 +385,14 @@ FocusScope {
         onRejected: window.finishSaveDialog("")
     }
     FileDialog {
-        id: imageDialog; objectName: "exportImageDialog"; title: "Export current canvas view"; fileMode: FileDialog.SaveFile
+        id: imageDialog; objectName: "exportImageDialog"; title: "Export map as PNG"; fileMode: FileDialog.SaveFile
         nameFilters: ["PNG image (*.png)"]; defaultSuffix: "png"
         onAccepted: { if (!window.commitEditor("")) return; canvas.exportPng(window.localPath(selectedFile)) }
     }
 
     ShareDialog {
         id: shareDialog
+        mapTitle: controller.documentName
         parent: Overlay.overlay
         anchors.centerIn: parent
     }
@@ -396,11 +406,13 @@ FocusScope {
                                 Overlay.overlay.height - height - 8))
         model: typeof share !== "undefined" && share ? share.unreadSharedMaps : []
         onMapRequested: function(mapId) {
-            share.joinSharedMap(mapId)
+            if (!window.commitEditor("")) return
+            share.openSharedMap(mapId)
             close()
         }
         onInvitationRequested: function(token) {
-            share.acceptInvite(token)
+            if (!window.commitEditor("")) return
+            share.acceptInvitation(token)
             close()
         }
         onDismissRequested: {
@@ -409,7 +421,7 @@ FocusScope {
         }
         onManageSharingRequested: {
             close()
-            if (window.commitEditor("")) shareDialog.open()
+            if (window.commitEditor("")) shareDialog.openTab(1)
         }
     }
 
@@ -445,8 +457,8 @@ FocusScope {
                         text: index === 0 ? "Minimize" : index === 1
                             ? (window.hostWindow.visibility === Window.Maximized ? "Restore" : "Maximize") : "Close"
                         background: Rectangle {
-                            color: parent.down ? (parent.index === 2 ? "#b3261e" : "#455560")
-                                : parent.hovered ? (parent.index === 2 ? "#c42b1c" : "#344650") : "transparent"
+                            color: parent.down ? (parent.index === 2 ? "#b3261e" : (ShellTheme.colors["#35505a"] || "#455560"))
+                                : parent.hovered ? (parent.index === 2 ? "#c42b1c" : (ShellTheme.colors["#2a3d48"] || "#344650")) : "transparent"
                         }
                         contentItem: Text {
                             text: parent.index === 0 ? "\ue921" : parent.index === 1
@@ -500,9 +512,11 @@ FocusScope {
                         width: implicitWidth; spacing: window.width < 800 ? 4 : 6
                         Item {
                             id: documentTitleArea
-                            visible: window.width >= 1100
+                            // Compact name between 860 and 1100 px so the document stays identifiable.
+                            visible: window.width >= 860
+                            readonly property real maxNameWidth: window.width >= 1100 ? 180 : 110
                             readonly property bool canReveal: { controller.documentName; return window.integratedMacToolbar && controller.documentPath().length > 0 }
-                            implicitWidth: Math.min(180, documentNameLabel.implicitWidth) + 20
+                            implicitWidth: Math.min(maxNameWidth, documentNameLabel.implicitWidth) + 20
                             implicitHeight: documentNameLabel.implicitHeight + documentEditedLabel.implicitHeight + 2
                             property real editedProgress: window.documentEdited ? 1 : 0
                             Behavior on editedProgress { NumberAnimation { duration: 240; easing.type: Easing.InOutCubic } }
@@ -517,7 +531,7 @@ FocusScope {
                             Item {
                                 id: documentTitleColumn
                                 width: parent.width; height: parent.height
-                            Label { id: documentNameLabel; objectName: "documentNameLabel"; text: controller.documentName; textFormat: Text.PlainText; width: Math.min(180, implicitWidth); elide: Text.ElideRight; font.pixelSize: 16; font.bold: true; color: window.ink
+                            Label { id: documentNameLabel; objectName: "documentNameLabel"; text: controller.documentName; textFormat: Text.PlainText; width: Math.min(documentTitleArea.maxNameWidth, implicitWidth); elide: Text.ElideRight; font.pixelSize: window.width >= 1100 ? 16 : 14; font.bold: true; color: window.ink
                                 x: titleMouse.containsMouse && documentTitleArea.canReveal ? 20 : 0
                                 Behavior on x { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
                                 y: (parent.height-height)/2 - documentTitleArea.editedProgress*(documentEditedLabel.height+2)/2
@@ -579,14 +593,14 @@ FocusScope {
                                 }
                                 MenuItem {
                                     objectName: "exportDocumentButton"
-                                    text: "Export as PNG…"; icon.source: "qrc:/qml/icons/image-down.svg"; icon.color: window.ink
+                                    text: "Export map as PNG…"; icon.source: "qrc:/qml/icons/image-down.svg"; icon.color: window.ink
                                     onTriggered: { fileMenu.close(); if (window.commitEditor("")) imageDialog.open() }
                                 }
                                 MenuSeparator {}
                                 MenuItem {
                                     id: fileQuit; objectName: "quitMindarchyButton"
-                                    text: "Quit Mindarchy"; icon.source: "qrc:/qml/icons/log-out.svg"; icon.color: window.ink
-                                    onTriggered: { fileMenu.close(); window.requestClose(true, false) }
+                                    text: Qt.platform.os === "windows" ? "Exit Mindarchy" : "Quit Mindarchy"; icon.source: "qrc:/qml/icons/log-out.svg"; icon.color: window.ink
+                                    onTriggered: { fileMenu.close(); if (window.commitEditor("")) controller.quitRequested() }
                                 }
                             }
                         }
@@ -637,19 +651,16 @@ FocusScope {
                         ToolbarButton {
                             id: shareButton; objectName: "shareButton"
                             iconName: "share"
-                            text: typeof share !== "undefined" && share && share.signedIn && share.unreadSharedMaps.length > 0
-                                ? "New shared maps" : "Share map"
+                            readonly property int unreadCount: typeof share !== "undefined" && share && share.signedIn ? share.unreadSharedMaps.length : 0
+                            // The button always shares; the badge opens what was shared with you.
+                            text: unreadCount > 0 ? "Share map · " + unreadCount + " new shared with you" : "Share map"
                             checked: shareDialog.visible
-                            onClicked: {
-                                if (typeof share !== "undefined" && share && share.signedIn && share.unreadSharedMaps.length > 0)
-                                    sharedMapNotifications.open()
-                                else if (window.commitEditor("")) shareDialog.open()
-                            }
+                            onClicked: { if (window.commitEditor("")) shareDialog.open() }
                             Rectangle {
                                 objectName: "shareNotificationBadge"
-                                visible: typeof share !== "undefined" && share && share.signedIn && share.unreadSharedMaps.length > 0
-                                width: Math.max(16, notificationCount.implicitWidth + 8)
-                                height: 16
+                                visible: shareButton.unreadCount > 0
+                                width: Math.max(18, notificationCount.implicitWidth + 8)
+                                height: 18
                                 radius: 8
                                 anchors.right: parent.right
                                 anchors.top: parent.top
@@ -667,6 +678,14 @@ FocusScope {
                                     font.pixelSize: 10
                                     font.bold: true
                                 }
+                                MouseArea {
+                                    objectName: "shareNotificationBadgeArea"
+                                    anchors.fill: parent; anchors.margins: -4
+                                    cursorShape: Qt.PointingHandCursor
+                                    Accessible.role: Accessible.Button
+                                    Accessible.name: "Show maps shared with you"
+                                    onClicked: sharedMapNotifications.open()
+                                }
                             }
                         }
                     }
@@ -681,7 +700,7 @@ FocusScope {
                         ToolbarButton { iconName: "undo-2"; text: "Undo"; enabled: controller.canUndo; onClicked: { if (!window.commitEditor("")) return; controller.undo() } }
                         ToolbarButton { iconName: "redo-2"; text: "Redo"; enabled: controller.canRedo; onClicked: { if (!window.commitEditor("")) return; controller.redo() } }
                         Rectangle { implicitWidth: 1; implicitHeight: 24; color: (ShellTheme.colors["#34434c"] || "#34434c") }
-                        ToolbarButton { iconName: controller.selectedFolded ? "unfold-vertical" : "fold-vertical"; text: controller.selectedFolded ? "Expand branch" : "Fold branch"; onClicked: { if (!window.commitEditor("")) return; controller.toggleFold() } }
+                        ToolbarButton { iconName: controller.selectedFolded ? "unfold-vertical" : "fold-vertical"; enabled: controller.selection.length > 0; text: controller.selectedFolded ? "Expand branch" : "Fold branch"; onClicked: { if (!window.commitEditor("")) return; controller.toggleFold() } }
                     }
                     RowLayout {
                         id: panelActions; objectName: "panelActions"
@@ -733,17 +752,22 @@ FocusScope {
                                         border.color: (ShellTheme.colors["#34434c"] || "#34434c")
                                     }
                                     contentItem: Column {
-                                        ZoomMenuItem { id: zoomInItem; objectName: "zoomInAction"; text: "Zoom In"; icon.source: "qrc:/qml/icons/zoom-in.svg"; onClicked: canvas.zoomIn(); KeyNavigation.down: zoomOutItem; KeyNavigation.up: zoomFitItem }
-                                        ZoomMenuItem { id: zoomOutItem; objectName: "zoomOutAction"; text: "Zoom Out"; icon.source: "qrc:/qml/icons/zoom-out.svg"; onClicked: canvas.zoomOut(); KeyNavigation.down: zoomActualItem; KeyNavigation.up: zoomInItem }
+                                        ZoomMenuItem { id: zoomInItem; objectName: "zoomInAction"; text: "Zoom In"; hint: "+"; icon.source: "qrc:/qml/icons/zoom-in.svg"; onClicked: canvas.zoomIn(); KeyNavigation.down: zoomOutItem; KeyNavigation.up: zoomFitItem }
+                                        ZoomMenuItem { id: zoomOutItem; objectName: "zoomOutAction"; text: "Zoom Out"; hint: "−"; icon.source: "qrc:/qml/icons/zoom-out.svg"; onClicked: canvas.zoomOut(); KeyNavigation.down: zoomActualItem; KeyNavigation.up: zoomInItem }
                                         MenuSeparator { width: parent.width }
                                         ZoomMenuItem { id: zoomActualItem; objectName: "zoomActualSizeAction"; text: "Actual Size (100%)"; icon.source: "qrc:/qml/icons/scan.svg"; onClicked: { canvas.resetZoom(); zoomMenu.close() } KeyNavigation.down: zoomFitItem; KeyNavigation.up: zoomOutItem }
-                                        ZoomMenuItem { id: zoomFitItem; objectName: "zoomFitAction"; text: "Fit Map"; icon.source: "qrc:/qml/icons/maximize.svg"; onClicked: { canvas.fit(); zoomMenu.close() } KeyNavigation.down: zoomInItem; KeyNavigation.up: zoomActualItem }
+                                        ZoomMenuItem { id: zoomFitItem; objectName: "zoomFitAction"; text: "Fit Map"; hint: "0"; icon.source: "qrc:/qml/icons/maximize.svg"; onClicked: { canvas.fit(); zoomMenu.close() } KeyNavigation.down: zoomInItem; KeyNavigation.up: zoomActualItem }
                                     }
                                 }
                             }
                         }
                         Rectangle { implicitWidth: 1; implicitHeight: 24; color: (ShellTheme.colors["#34434c"] || "#34434c"); Layout.leftMargin: 4; Layout.rightMargin: 4 }
-                        ToolbarButton { iconName: "panel-left"; text: "Toggle outline"; checkable: true; checked: window.outlineVisible; onClicked: window.hostWindow.outlineVisible = !window.hostWindow.outlineVisible }
+                        ToolbarButton {
+                            objectName: "outlineToggle"; iconName: "panel-left"; checkable: true; checked: window.outlineVisible
+                            enabled: window.width >= 545
+                            text: enabled ? "Toggle outline" : "Outline needs a wider window"
+                            onClicked: window.hostWindow.outlineVisible = !window.hostWindow.outlineVisible
+                        }
                         ToolbarButton { iconName: "panel-right"; text: "Toggle inspector"; checkable: true; checked: window.inspectorVisible; onClicked: window.hostWindow.inspectorVisible = !window.hostWindow.inspectorVisible }
 
                     }
@@ -761,12 +785,38 @@ FocusScope {
                 Label { text: controller.nodeCount; color: window.muted; font.pixelSize: 11 } }
                     Label { text: "Branch outline"; color: window.ink; font.pixelSize: 16; font.bold: true }
                     ListView {
-                        id: outline; Layout.fillWidth: true; Layout.fillHeight: true; clip: true
+                        id: outline; objectName: "outlineList"; Layout.fillWidth: true; Layout.fillHeight: true; clip: true
                         model: controller.outline; spacing: 3
                         ScrollBar.vertical: ScrollBar {}
+                        // Keyboard: Up/Down select, Left/Right fold or expand, Return edits on the canvas.
+                        activeFocusOnTab: true
+                        keyNavigationEnabled: false
+                        Accessible.role: Accessible.Tree; Accessible.name: "Branch outline"
+                        function selectedIndex() {
+                            for (var i = 0; i < count; ++i) if (model[i].id === controller.selectedId) return i
+                            return -1
+                        }
+                        function step(delta) {
+                            if (!count || !window.commitEditor("")) return
+                            var next = Math.max(0, Math.min(count - 1, selectedIndex() + delta))
+                            controller.select(model[next].id)
+                            positionViewAtIndex(next, ListView.Contain)
+                        }
+                        Keys.onUpPressed: step(-1)
+                        Keys.onDownPressed: step(1)
+                        Keys.onLeftPressed: { var i = selectedIndex(); if (i >= 0 && model[i].hasChildren && !model[i].folded && window.commitEditor("")) controller.toggleFold() }
+                        Keys.onRightPressed: { var i = selectedIndex(); if (i >= 0 && model[i].folded && window.commitEditor("")) controller.toggleFold() }
+                        Keys.onReturnPressed: { if (controller.selectedId > 0) canvas.beginEdit(controller.selectedId) }
+                        Keys.onEscapePressed: canvas.forceActiveFocus()
+                        Rectangle {
+                            anchors.fill: parent; color: "transparent"; radius: 5; z: 10
+                            visible: outline.activeFocus; border.color: window.accent
+                        }
                         delegate: Rectangle {
                             required property var modelData
                             width: outline.width; height: 32; radius: 5
+                            Accessible.role: Accessible.TreeItem
+                            Accessible.name: modelData.text + (modelData.folded ? ", folded" : "") + (controller.selectedId === modelData.id ? ", selected" : "")
                             color: controller.selectedId === modelData.id ? (ShellTheme.colors["#29463f"] || "#29463f") : rowMouse.containsMouse ? (ShellTheme.colors["#22323d"] || "#22323d") : "transparent"
                             Label { anchors.left: parent.left; anchors.leftMargin: 8 + Math.min(modelData.depth, 7) * 10; anchors.right: parent.right; anchors.rightMargin: 6; anchors.verticalCenter: parent.verticalCenter; text: (modelData.folded ? "▸ " : "· ") + modelData.text; textFormat: Text.PlainText; elide: Text.ElideRight; color: controller.selectedId === modelData.id ? window.accent : (ShellTheme.colors["#a5b5bf"] || "#a5b5bf"); font.pixelSize: 12 }
                             MouseArea { id: rowMouse; anchors.fill: parent; hoverEnabled: true; onClicked: function(mouse) { if (!window.commitEditor("")) return; controller.select(modelData.id, !!(mouse.modifiers & Qt.ShiftModifier)); canvas.forceActiveFocus() }
@@ -793,16 +843,29 @@ FocusScope {
                     onDocumentFocusRequested: window.focusDocument()
                 }
                 Rectangle {
-                    objectName: "documentErrorBanner"
-                    anchors.top: documentStrip.bottom; anchors.left: parent.left; anchors.right: parent.right
-                    visible: controller.error.length > 0; z: 30
+                    id: errorBanner; objectName: "documentErrorBanner"
+                    // Sits below the Focus breadcrumb bar so neither hides the other.
+                    anchors.top: focusBreadcrumbBar.visible ? focusBreadcrumbBar.bottom : documentStrip.bottom
+                    anchors.left: parent.left; anchors.right: parent.right
+                    property string dismissedError: ""
+                    visible: controller.error.length > 0 && controller.error !== dismissedError; z: 30
                     height: errorLabel.implicitHeight + 20
                     color: ShellTheme.colors["#563832"] || "#563832"
-                    Label { id: errorLabel; anchors.fill: parent; anchors.margins: 10; text: controller.error; color: ShellTheme.colors["#ffd3c7"] || "#ffd3c7"; wrapMode: Text.Wrap }
+                    Label {
+                        id: errorLabel; anchors.left: parent.left; anchors.right: errorDismiss.left; anchors.verticalCenter: parent.verticalCenter; anchors.margins: 10
+                        text: controller.error; color: ShellTheme.colors["#ffd3c7"] || "#ffd3c7"; wrapMode: Text.Wrap
+                    }
+                    ToolButton {
+                        id: errorDismiss; objectName: "documentErrorDismiss"
+                        anchors.right: parent.right; anchors.rightMargin: 6; anchors.verticalCenter: parent.verticalCenter
+                        text: "✕"; focusPolicy: Qt.NoFocus; Accessible.name: "Dismiss error"
+                        onClicked: errorBanner.dismissedError = controller.error
+                    }
+                    Connections { target: controller; function onChanged() { if (!controller.error.length) errorBanner.dismissedError = "" } }
                 }
                 Connections { target: controller; function onClipboardMessage(message) { window.exportStatus=message; exportTimer.restart() } }
                 Rectangle {
-                    objectName: "focusBreadcrumbBar"
+                    id: focusBreadcrumbBar; objectName: "focusBreadcrumbBar"
                     anchors.top: documentStrip.bottom; anchors.left: parent.left; anchors.right: parent.right
                     height: 36; z: 20; visible: canvas.focusActive
                     color: window.controller.canvasColor
@@ -886,7 +949,7 @@ FocusScope {
                     Button {
                         id: splitSentenceAction
                         objectName: "splitNodeIntoSentences"
-                        text: qsTr("Split into sentences · Ctrl/Cmd+Shift+J")
+                        text: Qt.platform.os === "osx" ? qsTr("Split into sentences · ⇧⌘J") : qsTr("Split into sentences · Ctrl+Shift+J")
                         property color controlFill: canvas.creationHandleFill
                         property color controlInk: controller.canvasColor
                         property bool actionAvailable: canvas.selectedNodeActionRect.width > 0 &&
@@ -895,7 +958,7 @@ FocusScope {
                         padding: 4
                         focusPolicy: Qt.NoFocus
                         hoverEnabled: true
-                        Accessible.name: text
+                        Accessible.name: qsTr("Split into sentences")
                         ToolTip.visible: hovered
                         ToolTip.delay: hovered ? 500 : 0
                         ToolTip.text: text
@@ -965,7 +1028,7 @@ FocusScope {
                     }
                     onEditRequested: function(id, text) { editor.text = text; editor.initialText = editor.text; canvas.attachEditorPaste(editor); editor.forceActiveFocus(); editor.selectAll() }
                     onReplaceEditingText: function(text) { editor.text = text; editor.cursorPosition = editor.length }
-                    onExportFinished: function(path, success) { window.exportStatus = success ? "PNG exported" : "PNG export failed"; exportTimer.restart() }
+                    onExportFinished: function(path, success) { window.exportFailed = !success; window.exportStatus = success ? "Map exported as PNG" : "Couldn’t export the PNG. Check that the folder is writable."; exportTimer.restart() }
                     Item {
                         id: inlineEditor; objectName: "inlineNodeEditor"
                         visible: canvas.editing
@@ -1048,6 +1111,12 @@ FocusScope {
                                 MapOptionBar { enabled: !controller.manual && controller.layout !== "Compact"; selectedValue: controller.spacing; options: [{"value": "Narrow", "label": "Narrow spacing", "path": "M3 5h18 M3 19h18 M8 10h8v4H8z M12 6v3 M10 7l2 2 2-2 M12 18v-3 M10 17l2-2 2 2"}, {"value": "Standard", "label": "Standard spacing", "path": "M3 3h18 M3 21h18 M8 10h8v4H8z M12 5v3 M10 6l2 2 2-2 M12 19v-3 M10 18l2-2 2 2"}, {"value": "Wide", "label": "Wide spacing", "path": "M3 2h18 M3 22h18 M8 10h8v4H8z M12 8V4 M10 6l2-2 2 2 M12 16v4 M10 18l2 2 2-2"}]
                                     onChosen: function(value) { if (!window.commitEditor("")) return; controller.spacing = value }
                                 }
+                                Label {
+                                    objectName: "spacingDisabledReason"
+                                    visible: controller.manual || controller.layout === "Compact"; Layout.fillWidth: true; wrapMode: Text.WordWrap
+                                    text: controller.layout === "Compact" ? "Compact layout uses its own fixed spacing." : "Spacing applies to automatic placement. Switch Placement to Automatic to use it."
+                                    color: window.muted; font.pixelSize: 11
+                                }
                                 Caption { text: "CONNECTIONS" }
                                 ComboBox {
                                     id: branchStylePicker
@@ -1076,6 +1145,12 @@ FocusScope {
                                     ]
                                     onChosen: function(value) { if (!window.commitEditor("")) return; controller.manual = value === "Manual" }
                                 }
+                                Label {
+                                    objectName: "placementDisabledReason"
+                                    visible: controller.layout === "Compact"; Layout.fillWidth: true; wrapMode: Text.WordWrap
+                                    text: "Compact layout always arranges branches automatically."
+                                    color: window.muted; font.pixelSize: 11
+                                }
                             }
                             ColumnLayout {
                                 visible: inspectorTabs.currentIndex === 2; Layout.fillWidth: true; spacing: 12
@@ -1096,97 +1171,174 @@ FocusScope {
                                 }
                             }
                             ColumnLayout {
+                                id: nodeInspector; objectName: "nodeInspector"
                                 visible: inspectorTabs.currentIndex === 1; Layout.fillWidth: true; spacing: 12
-                                enabled: controller.selection.length > 0
-                                opacity: enabled ? 1 : 0.65
-                                Rectangle {
-                                    Layout.fillWidth: true; implicitHeight: typeGroup.height
-                                    color: (ShellTheme.colors["#122029"] || "#122029"); radius: 8; border.color: (ShellTheme.colors["#2a3943"] || "#2a3943")
-                                    Column {
-                                        id: typeGroup; width: parent.width; spacing: 0
-                                        MapOptionBar {
-                                            width: parent.width; optionPrefix: "node-type-"
-                                            enabled: controller.selection.length === 1
-                                            selectedValue: controller.selectedKind === "date" ? "Date" : controller.selectedTask ? "Task" : "Text"
-                                            options: [
-                                                {value: "Text", label: "Text", path: "M4 5h16 M12 5v14 M8 19h8"},
-                                                {value: "Task", label: "Task", path: "M9 11l3 3L22 4 M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"},
-                                                {value: "Date", label: "Date", path: "M8 2v4 M16 2v4 M3 10h18 M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2 M8 14h.01 M12 14h.01 M16 14h.01 M8 18h.01 M12 18h.01"}
-                                            ]
-                                            onChosen: function(value) {
-                                                if(!window.commitEditor("")) return
-                                                controller.setNodeKind(controller.selectedId,value.toLowerCase())
-                                                canvas.revealNode(controller.selectedId)
-                                            }
-                                        }
-                                        Item {
-                                            objectName: "nodeTypeOptions"
-                                            width: parent.width
-                                            visible: controller.selectedKind === "date" || controller.selectedTask
-                                            height: visible ? typeOptions.implicitHeight + 24 : 0
-                                            enabled: controller.selection.length === 1
-                                            Rectangle { x: 12; width: parent.width-24; height: 1; color: (ShellTheme.colors["#2a3943"] || "#2a3943") }
-                                            ColumnLayout {
-                                                id: typeOptions; x: 12; y: 12; width: parent.width-24; spacing: 8
-                                                Caption { visible: controller.selectedTask; text: "TASK" }
-                                                CheckBox {
-                                                    objectName: "taskCompleted"; visible: controller.selectedTask && controller.selectedTaskChildren===0
-                                                    text: "Completed"; checked: controller.selectedChecked
-                                                    onClicked: { if(window.commitEditor("")) controller.toggleChecked() }
-                                                }
-                                                Label {
-                                                    visible: controller.selectedTask && controller.selectedTaskChildren>0
-                                                    text: controller.selectedCompletedTasks + " / " + controller.selectedTaskChildren + " tasks completed"
-                                                    color: window.ink
-                                                }
-                                                DateNodePanel {
-                                                    visible: controller.selectedKind === "date"; Layout.fillWidth: true
-                                                    controller: window.controller; canvas: canvas; commitEditor: window.commitEditor
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                                readonly property int count: controller.selection.length
+                                readonly property bool single: count === 1
+                                readonly property string plainTitle: controller.selectedText.replace(/<head[\s\S]*?<\/head>/gi, "").replace(/<style[\s\S]*?<\/style>/gi, "").replace(/<br\s*\/?>|<\/p>/gi, " ").replace(/<[^>]*>/g, "").replace(/\s+/g, " ").replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").trim()
+                                // Header: what the panel is acting on.
                                 ColumnLayout {
-                                    objectName: "imagePlacementSection"
-                                    visible: controller.selection.length === 1 && controller.selectedHasImage
-                                    Layout.fillWidth: true; spacing: 8
-                                    Caption { text: "IMAGE PLACEMENT" }
-                                    MapOptionBar {
-                                        Layout.fillWidth: true; optionPrefix: "image-placement-"
-                                        selectedValue: controller.selectedImagePlacement
-                                        options: [
-                                            {value:"left",label:"Image on left",path:"M3 5h7v14H3z M14 7h7 M14 12h7 M14 17h7"},
-                                            {value:"right",label:"Image on right",path:"M14 5h7v14h-7z M3 7h7 M3 12h7 M3 17h7"},
-                                            {value:"top",label:"Image on top",path:"M5 3h14v7H5z M5 14h14 M5 19h14"},
-                                            {value:"bottom",label:"Image on bottom",path:"M5 14h14v7H5z M5 4h14 M5 9h14"}
-                                        ]
-                                        onChosen: function(value) { if(window.commitEditor("")) controller.setImagePlacement(controller.selectedId,value) }
+                                    objectName: "nodeInspectorHeader"
+                                    Layout.fillWidth: true; spacing: 4
+                                    Label {
+                                        Layout.fillWidth: true; color: window.ink; font.pixelSize: 15; font.bold: true
+                                        elide: Text.ElideRight; maximumLineCount: 2; wrapMode: Text.Wrap; textFormat: Text.PlainText
+                                        text: nodeInspector.count === 0 ? "No node selected"
+                                            : nodeInspector.count > 1 ? nodeInspector.count + " nodes selected"
+                                            : (nodeInspector.plainTitle || "Untitled node")
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true; color: window.muted; font.pixelSize: 11; wrapMode: Text.WordWrap
+                                        text: nodeInspector.count === 0 ? "Select a node on the canvas to edit its details and appearance."
+                                            : nodeInspector.count > 1 ? "Appearance changes apply to every selected node. Select one node to edit notes, links and type."
+                                            : (controller.selectedKind === "date" ? "Date node" : controller.selectedTask ? "Task" : "Text node")
+                                              + (controller.selectedFolded ? " · folded" : "")
                                     }
                                 }
-                                MeetingPanel { Layout.fillWidth: true; controller: window.controller }
-                                ResourcePanel { id: resourcePanel; Layout.fillWidth: true; controller: window.controller; commitEditor: window.commitEditor }
-                                Rule {}
-                                NodeStylePanel { calendarNode: controller.selectedKind === "date"; Layout.fillWidth: true; controller: window.controller; commitEditor: window.commitEditor }
-                                SmallButton { visible: controller.selectedKind !== "date"; text: "Edit title"; Layout.fillWidth: true; onClicked: { if (!window.commitEditor("")) return; canvas.editSelected() } }
-                                Rule {}
-                                SmallButton { text: controller.selectedFolded ? "Expand branch" : "Fold branch"; Layout.fillWidth: true; onClicked: { if (!window.commitEditor("")) return; controller.toggleFold() } }
-                                Rule {}
-                                Caption { text: "NOTES" }
-                                TextArea { id: notes; objectName: "notesEditor"; enabled: controller.selection.length === 1; Layout.fillWidth: true; Layout.preferredHeight: 150; wrapMode: TextEdit.Wrap; property int loadedId: -1
-                                    property string loadedNotes: ""
-                                    function syncNotes() {
-                                        if (loadedId !== controller.selectedId || loadedNotes !== controller.selectedNotes) {
+                                // Content: only meaningful for one node.
+                                ColumnLayout {
+                                    objectName: "nodeContentSection"
+                                    visible: nodeInspector.single; Layout.fillWidth: true; spacing: 12
+                                    Rectangle {
+                                        Layout.fillWidth: true; implicitHeight: typeGroup.height
+                                        color: (ShellTheme.colors["#122029"] || "#122029"); radius: 8; border.color: (ShellTheme.colors["#2a3943"] || "#2a3943")
+                                        Column {
+                                            id: typeGroup; width: parent.width; spacing: 0
+                                            MapOptionBar {
+                                                width: parent.width; optionPrefix: "node-type-"
+                                                enabled: controller.selection.length === 1
+                                                selectedValue: controller.selectedKind === "date" ? "Date" : controller.selectedTask ? "Task" : "Text"
+                                                options: [
+                                                    {value: "Text", label: "Text", path: "M4 5h16 M12 5v14 M8 19h8"},
+                                                    {value: "Task", label: "Task", path: "M9 11l3 3L22 4 M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"},
+                                                    {value: "Date", label: "Date", path: "M8 2v4 M16 2v4 M3 10h18 M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2 M8 14h.01 M12 14h.01 M16 14h.01 M8 18h.01 M12 18h.01"}
+                                                ]
+                                                onChosen: function(value) {
+                                                    if(!window.commitEditor("")) return
+                                                    controller.setNodeKind(controller.selectedId,value.toLowerCase())
+                                                    canvas.revealNode(controller.selectedId)
+                                                }
+                                            }
+                                            Item {
+                                                objectName: "nodeTypeOptions"
+                                                width: parent.width
+                                                visible: controller.selectedKind === "date" || controller.selectedTask
+                                                height: visible ? typeOptions.implicitHeight + 24 : 0
+                                                enabled: controller.selection.length === 1
+                                                Rectangle { x: 12; width: parent.width-24; height: 1; color: (ShellTheme.colors["#2a3943"] || "#2a3943") }
+                                                ColumnLayout {
+                                                    id: typeOptions; x: 12; y: 12; width: parent.width-24; spacing: 8
+                                                    Caption { visible: controller.selectedTask; text: "TASK" }
+                                                    CheckBox {
+                                                        objectName: "taskCompleted"; visible: controller.selectedTask && controller.selectedTaskChildren===0
+                                                        text: "Completed"; checked: controller.selectedChecked
+                                                        onClicked: { if(window.commitEditor("")) controller.toggleChecked() }
+                                                    }
+                                                    Label {
+                                                        visible: controller.selectedTask && controller.selectedTaskChildren>0
+                                                        text: controller.selectedCompletedTasks + " / " + controller.selectedTaskChildren + " tasks completed"
+                                                        color: window.ink
+                                                    }
+                                                    DateNodePanel {
+                                                        visible: controller.selectedKind === "date"; Layout.fillWidth: true
+                                                        controller: window.controller; canvas: canvas; commitEditor: window.commitEditor
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    Caption { text: "NOTES" }
+                                    TextArea { id: notes; objectName: "notesEditor"; enabled: controller.selection.length === 1; Layout.fillWidth: true; Layout.preferredHeight: 150; wrapMode: TextEdit.Wrap; property int loadedId: -1
+                                        property string loadedNotes: ""
+                                        // Notes save themselves: on focus loss, and for the previous node
+                                        // before a selection change replaces the editor text.
+                                        function commitNotes() {
+                                            if (loadedId > 0 && text !== loadedNotes) controller.setNodeNotes(loadedId, text)
+                                        }
+                                        function syncNotes() {
+                                            if (loadedId === controller.selectedId && loadedNotes === controller.selectedNotes) return
+                                            var pendingId = loadedId, pendingText = text
+                                            var dirty = pendingId > 0 && pendingId !== controller.selectedId && pendingText !== loadedNotes
                                             loadedId = controller.selectedId
                                             loadedNotes = controller.selectedNotes
                                             text = loadedNotes
+                                            if (dirty) controller.setNodeNotes(pendingId, pendingText)
+                                        }
+                                        onActiveFocusChanged: if (!activeFocus) commitNotes()
+                                        Component.onCompleted: syncNotes()
+                                        Connections { target: controller; function onChanged() { notes.syncNotes() } }
+                                        placeholderText: "Capture a detail…"; selectByMouse: true
+                                        background: Rectangle {
+                                            radius: 6; color: (ShellTheme.colors["#1e2c36"] || "#1e2c36")
+                                            border.color: notes.activeFocus ? window.accent : (ShellTheme.colors["#32434d"] || "#32434d")
                                         }
                                     }
-                                    Component.onCompleted: syncNotes()
-                                    Connections { target: controller; function onChanged() { notes.syncNotes() } }
-                                    placeholderText: "Capture a detail…"; selectByMouse: true }
-                                SmallButton { text: "Apply notes"; enabled: controller.selection.length === 1; Layout.fillWidth: true; onClicked: { controller.setNotes(notes.text); canvas.forceActiveFocus() } }
-                                SmallButton { text: "Delete selected branch"; Layout.fillWidth: true; onClicked: { if (!window.commitEditor("")) return; controller.removeSelected(); canvas.forceActiveFocus() } }
+                                    Label { text: "Notes save automatically."; color: window.muted; font.pixelSize: 11; Layout.topMargin: -6 }
+                                    ResourcePanel { id: resourcePanel; Layout.fillWidth: true; controller: window.controller; commitEditor: window.commitEditor }
+                                    ColumnLayout {
+                                        objectName: "imagePlacementSection"
+                                        visible: controller.selection.length === 1 && controller.selectedHasImage
+                                        Layout.fillWidth: true; spacing: 8
+                                        Caption { text: "IMAGE PLACEMENT" }
+                                        MapOptionBar {
+                                            Layout.fillWidth: true; optionPrefix: "image-placement-"
+                                            selectedValue: controller.selectedImagePlacement
+                                            options: [
+                                                {value:"left",label:"Image on left",path:"M3 5h7v14H3z M14 7h7 M14 12h7 M14 17h7"},
+                                                {value:"right",label:"Image on right",path:"M14 5h7v14h-7z M3 7h7 M3 12h7 M3 17h7"},
+                                                {value:"top",label:"Image on top",path:"M5 3h14v7H5z M5 14h14 M5 19h14"},
+                                                {value:"bottom",label:"Image on bottom",path:"M5 14h14v7H5z M5 4h14 M5 9h14"}
+                                            ]
+                                            onChosen: function(value) { if(window.commitEditor("")) controller.setImagePlacement(controller.selectedId,value) }
+                                        }
+                                    }
+                                    MeetingPanel { Layout.fillWidth: true; controller: window.controller }
+                                }
+                                Rule { visible: nodeInspector.count > 0 }
+                                // Appearance: works on any selection, collapsible to keep content in view.
+                                Button {
+                                    id: appearanceToggle; objectName: "nodeAppearanceToggle"
+                                    visible: nodeInspector.count > 0
+                                    property bool expanded: true
+                                    Layout.fillWidth: true; flat: true; leftPadding: 0
+                                    text: (expanded ? "▾  " : "▸  ") + "APPEARANCE"
+                                    font.pixelSize: 10; font.letterSpacing: 1.3; font.bold: true
+                                    contentItem: Label { text: appearanceToggle.text; font: appearanceToggle.font; color: window.muted }
+                                    background: Item {}
+                                    Accessible.name: (expanded ? "Collapse" : "Expand") + " appearance settings"
+                                    onClicked: expanded = !expanded
+                                }
+                                NodeStylePanel {
+                                    visible: nodeInspector.count > 0 && appearanceToggle.expanded
+                                    calendarNode: controller.selectedKind === "date"; Layout.fillWidth: true; controller: window.controller; commitEditor: window.commitEditor
+                                }
+                                Rule { visible: nodeInspector.count > 0 }
+                                // Actions
+                                RowLayout {
+                                    visible: nodeInspector.count > 0; Layout.fillWidth: true; spacing: 6
+                                    SmallButton {
+                                        visible: nodeInspector.single && controller.selectedKind !== "date"; text: "Edit title"; Layout.fillWidth: true
+                                        ToolTip.visible: hovered; ToolTip.text: "Edit the title on the canvas (F2)"
+                                        onClicked: { if (!window.commitEditor("")) return; canvas.editSelected() }
+                                    }
+                                    SmallButton {
+                                        text: controller.selectedFolded ? "Expand branch" : "Fold branch"; Layout.fillWidth: true
+                                        ToolTip.visible: hovered; ToolTip.text: (controller.selectedFolded ? "Show" : "Hide") + " this branch’s children (Alt+F)"
+                                        onClicked: { if (!window.commitEditor("")) return; controller.toggleFold() }
+                                    }
+                                }
+                                Button {
+                                    id: deleteBranchButton; objectName: "deleteBranchButton"
+                                    visible: nodeInspector.count > 0; Layout.fillWidth: true; implicitHeight: 32; font.pixelSize: 12; focusPolicy: Qt.NoFocus
+                                    text: nodeInspector.count > 1 ? "Delete " + nodeInspector.count + " branches" : "Delete branch"
+                                    contentItem: Label { text: deleteBranchButton.text; font: deleteBranchButton.font; color: window.danger; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                                    background: Rectangle {
+                                        radius: 6; color: deleteBranchButton.hovered ? (ShellTheme.colors["#563832"] || "#563832") : "transparent"
+                                        border.color: window.danger; opacity: 0.85
+                                    }
+                                    ToolTip.visible: hovered; ToolTip.text: "Removes the node and everything under it (Delete). Undo brings it back."
+                                    onClicked: { if (!window.commitEditor("")) return; controller.removeSelected(); canvas.forceActiveFocus() }
+                                }
                             }
                         }
                     }
@@ -1198,7 +1350,7 @@ FocusScope {
     Rectangle {
         visible: window.exportStatus.length > 0
         anchors.horizontalCenter: parent.horizontalCenter; anchors.bottom: parent.bottom; anchors.bottomMargin: 80
-        width: exportMessage.implicitWidth + 28; height: 38; radius: 8; color: (ShellTheme.colors["#29463f"] || "#29463f")
+        width: exportMessage.implicitWidth + 28; height: 38; radius: 8; color: window.exportFailed ? (ShellTheme.colors["#563832"] || "#563832") : (ShellTheme.colors["#29463f"] || "#29463f")
         Label { id: exportMessage; anchors.centerIn: parent; text: window.exportStatus; color: window.ink }
     }
     Timer { id: exportTimer; interval: 5000; onTriggered: window.exportStatus = "" }

@@ -221,11 +221,13 @@ func (s *ProductionServer) Handler() http.Handler {
 func (s *ProductionServer) identity(request *http.Request) (auth.Identity, bool) {
 	if s.verify != nil {
 		if identity, err := s.verify.VerifyRequest(request.Context(), request); err == nil {
+			s.sharing.RememberAccountName(identity.Account, identity.DisplayName)
 			return identity, true
 		}
 	}
 	if s.session != nil {
 		if identity, err := s.session.Verify(request.Context(), request); err == nil {
+			s.sharing.RememberAccountName(identity.Account, identity.DisplayName)
 			return identity, true
 		}
 	}
@@ -269,6 +271,9 @@ func (s *ProductionServer) mapsHandler(w http.ResponseWriter, request *http.Requ
 			}
 			after = next
 		}
+		for index := range result {
+			result[index].OwnerName, _ = s.sharing.AccountName(result[index].Owner)
+		}
 		writeJSON(w, http.StatusOK, result)
 		return
 	}
@@ -310,6 +315,15 @@ func (s *ProductionServer) mapHandler(w http.ResponseWriter, request *http.Reque
 		http.NotFound(w, request)
 		return
 	}
+	if len(parts) == 4 && parts[3] == "members" && request.Method == http.MethodGet {
+		members, err := s.sharing.Members(identity.Account, entry.ID)
+		if err != nil {
+			http.NotFound(w, request)
+			return
+		}
+		writeJSON(w, http.StatusOK, members)
+		return
+	}
 	if request.Method == http.MethodGet {
 		writeJSON(w, http.StatusOK, entry)
 		return
@@ -324,14 +338,19 @@ func (s *ProductionServer) mapHandler(w http.ResponseWriter, request *http.Reque
 			return
 		}
 		token, err := s.sharing.Invite(identity.Account, entry.ID, protocol.AccountID(body.Account), body.Role)
+		if errors.Is(err, sharing.ErrUnknownAccount) {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown_account"})
+			return
+		}
 		if err != nil {
 			http.Error(w, "forbidden", 403)
 			return
 		}
 		recipient := s.sharing.ResolveAccountID(protocol.AccountID(body.Account))
+		ownerName, _ := s.sharing.AccountName(entry.Owner)
 		s.broadcastAccount(recipient, "", map[string]any{
 			"type": "map_invitation", "mapId": entry.ID, "name": entry.Name,
-			"owner": entry.Owner, "role": body.Role, "token": token,
+			"owner": entry.Owner, "ownerName": ownerName, "role": body.Role, "token": token,
 		})
 		writeJSON(w, http.StatusCreated, map[string]string{"token": token})
 		return
@@ -504,8 +523,9 @@ func (s *ProductionServer) acceptInvite(w http.ResponseWriter, request *http.Req
 		return
 	}
 	role := entry.ACL[identity.Account]
+	ownerName, _ := s.sharing.AccountName(entry.Owner)
 	s.broadcastAccount(identity.Account, request.Header.Get("X-Mindarchy-Device-ID"), map[string]any{
-		"type": "shared_map", "mapId": entry.ID, "name": entry.Name, "owner": entry.Owner, "role": role,
+		"type": "shared_map", "mapId": entry.ID, "name": entry.Name, "owner": entry.Owner, "ownerName": ownerName, "role": role,
 	})
 	writeJSON(w, http.StatusOK, map[string]any{"id": entry.ID, "role": role})
 }
@@ -589,7 +609,7 @@ func (s *ProductionServer) meHandler(w http.ResponseWriter, request *http.Reques
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"accountId": string(identity.Account), "issuer": identity.Issuer, "subject": identity.Subject})
+	writeJSON(w, http.StatusOK, map[string]string{"accountId": string(identity.Account), "name": identity.DisplayName, "issuer": identity.Issuer, "subject": identity.Subject})
 }
 
 func (s *ProductionServer) sessionLogin(w http.ResponseWriter, request *http.Request) {
@@ -611,7 +631,8 @@ func (s *ProductionServer) sessionLogin(w http.ResponseWriter, request *http.Req
 		return
 	}
 	http.SetCookie(w, &http.Cookie{Name: "AuthSession", Value: value, Path: "/", HttpOnly: true, Secure: request.TLS != nil, SameSite: http.SameSiteLaxMode})
-	writeJSON(w, http.StatusOK, map[string]string{"accountId": string(identity.Account)})
+	s.sharing.RememberAccountName(identity.Account, identity.DisplayName)
+	writeJSON(w, http.StatusOK, map[string]string{"accountId": string(identity.Account), "name": identity.DisplayName})
 }
 
 func (s *ProductionServer) readyHandler(w http.ResponseWriter, request *http.Request) {
