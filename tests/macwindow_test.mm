@@ -11,7 +11,7 @@
 
 void installMacFileMenu(QWindow *,std::function<void(QString,QString)>,std::function<QVariantList()>);
 void installMacToolbar(QWindow *window);
-void installMacHelpMenu(QWindow *);
+void installMacHelpMenu(QWindow *, std::function<void()>, std::function<void()>);
 void showMacCloseConfirmation(QWindow *, const QString &, std::function<void(int)>);
 NSMenu *createMacParentFolderMenu(const QString &);
 void installMacWindowMenu(QWindow *, std::function<QVariantList()>, std::function<void(qint64)>);
@@ -125,11 +125,16 @@ int main(int argc, char **argv) {
     [recentMenu.delegate menuNeedsUpdate:recentMenu];
     if(![recentMenu itemWithTitle:@"No Recent Files"] || [recentMenu itemWithTitle:@"Clear Menu"].enabled) return 29;
     fprintf(stdout,"File menu: standard commands, recent-file dispatch, unavailable items, and Clear Menu verified.\n");
-    installMacHelpMenu(&window);
+    bool updatesChecked=false;
+    installMacHelpMenu(&window, {}, [&] { updatesChecked=true; });
     NSMenu *help=NSApp.helpMenu;
     NSMenu *applicationMenu=[NSApp.mainMenu itemWithTitle:@"Mindarchy"].submenu;
     NSMenuItem *about=[applicationMenu itemWithTitle:@"About Mindarchy"];
     NSMenuItem *shortcuts=[help itemWithTitle:@"Keyboard Shortcuts…"];
+    NSMenuItem *updates=[help itemWithTitle:@"Check for Updates…"];
+    if(!updates) return 35;
+    [NSApp sendAction:updates.action to:updates.target from:updates];
+    if(!updatesChecked) return 36;
     if(!applicationMenu || !about || [help itemWithTitle:@"About Mindarchy"] || !shortcuts ||
        ![NSApp.mainMenu itemWithTitle:@"Help"] || applicationMenu.itemArray.firstObject!=about ||
        !applicationMenu.itemArray[1].isSeparatorItem) return 15;

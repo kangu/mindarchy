@@ -7,6 +7,7 @@ Item {
     required property var controller
     required property var shortcutsWindow
     property var agentSettings
+    readonly property var updater: (typeof appUpdater !== "undefined") ? appUpdater : null
     property alias fileMenu: fileMenu
     property alias windowMenu: windowMenu
     property alias helpMenu: helpMenu
@@ -91,6 +92,12 @@ Item {
         MenuItem {
             objectName: "desktopKeyboardShortcutsAction"; text: qsTr("Keyboard &Shortcuts")
             onTriggered: { menus.commandChosen(); shortcutsWindow.show(); shortcutsWindow.raise(); shortcutsWindow.requestActivate() }
+        }
+        MenuSeparator { visible: menus.updater !== null }
+        MenuItem {
+            objectName: "checkForUpdatesAction"; visible: menus.updater !== null
+            text: qsTr("Check for &Updates…")
+            onTriggered: { menus.commandChosen(); if (menus.updater) menus.updater.checkNow() }
         }
         MenuSeparator { visible: !!menus.agentSettings }
         MenuItem {

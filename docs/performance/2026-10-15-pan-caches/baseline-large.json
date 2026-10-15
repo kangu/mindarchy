@@ -1,0 +1,30 @@
+{
+    "blank_frames": 0,
+    "dpr": 2,
+    "frame_interval_max_ms": 139.727042,
+    "frame_interval_median_ms": 8.3225,
+    "frame_interval_p95_ms": 9.394917,
+    "frame_interval_p99_ms": 14.030209,
+    "frames_over_25_ms": 5,
+    "frames_over_33_ms": 5,
+    "graphics_api": 6,
+    "height": 900,
+    "max_visible": 3,
+    "measurement": "Full QML app, 78% zoom vertical 24px sweeps, 10 warmup frames. Frame intervals include compositor scheduling; recovery timer enabled; zoom. Not input latency.",
+    "nodes": 10000,
+    "pan_prepare_max_ms": 7.29625,
+    "pan_prepare_p95_ms": 3.163959,
+    "platform": "cocoa",
+    "render_cache": {
+        "branchTessellations": 5885,
+        "meshBytes": 0,
+        "textureBytes": 0,
+        "textureUploads": 22
+    },
+    "samples": 601,
+    "scene_build_max_ms": 1.057292,
+    "scene_build_p95_ms": 0.534792,
+    "visible_rendered": 2,
+    "width": 1380,
+    "zoom": 0.78
+}

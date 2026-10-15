@@ -8,6 +8,7 @@
 #include "recentpreview.h"
 #include "sharecoordinator.h"
 #include "handoff/handoffserver.h"
+#include "updater.h"
 #include <QQmlComponent>
 #include <QQmlContext>
 #include <QLocalSocket>
@@ -22,8 +23,7 @@
 
 #ifdef Q_OS_MACOS
 void installMacFileMenu(QWindow *, std::function<void(QString,QString)>, std::function<QVariantList()>);
-void installMacHelpMenu(QWindow *);
-void installMacHelpMenu(QWindow *, std::function<void()>);
+void installMacHelpMenu(QWindow *, std::function<void()>, std::function<void()>);
 void installMacToolbar(QWindow *);
 void installMacWindowMenu(QWindow *, std::function<QVariantList()>, std::function<void(qint64)>);
 void installMacReopenHandler(QWindow *, std::function<void()>);
@@ -186,7 +186,9 @@ public:
             switch(session->pollQuit()) {
             case DocumentSession::QuitAction::Confirm: session->voteToQuit(recovery->prepareQuit()); break;
             case DocumentSession::QuitAction::Cancel:
-                application->m_quitting=false; QMetaObject::invokeMethod(workspace,"abortSessionQuit"); break;
+                application->m_quitting=false;
+                if (application->m_updater) application->m_updater->cancelInstall();
+                QMetaObject::invokeMethod(workspace,"abortSessionQuit"); break;
             case DocumentSession::QuitAction::Close: QMetaObject::invokeMethod(workspace,"completeSessionQuit"); break;
             default: break;
             }
@@ -200,6 +202,11 @@ public:
 };
 
 MacApplication::MacApplication(QString directory,QObject *parent) : QObject(parent),m_directory(std::move(directory)) {
+    m_updater = new AppUpdater(this);
+    m_updater->setQuitHandler([this] { return quitForUpdate(); });
+    m_qml.rootContext()->setContextProperty(QStringLiteral("appUpdater"), m_updater);
+    connect(m_updater, &AppUpdater::interfaceRequested, this, [this] { presentUpdateDialog(); });
+    connect(m_updater, &AppUpdater::offerReady, this, [this] { presentUpdateDialog(); });
     m_qml.addImageProvider("recent",new RecentPreviewProvider);
     QGuiApplication::setQuitOnLastWindowClosed(false);
     qApp->installEventFilter(this);
@@ -298,7 +305,7 @@ void MacApplication::start(const QStringList &files,bool fresh,const QString &th
     installMacFileMenu(&m_menuOwner,[this](QString action,QString path) { command(action,path); },[this] { return RecentDocuments(m_directory).list(); });
     installMacHelpMenu(&m_menuOwner, [this] {
         if (auto *workspace = activeWorkspace()) QMetaObject::invokeMethod(workspace, "openCodingAgentDialog");
-    });
+    }, [this] { if (m_updater) m_updater->checkNow(); });
     installMacWindowMenu(&m_menuOwner,[this] { return windows(); },[this](qint64 id) { activate(id); });
     installMacReopenHandler(&m_menuOwner,[this] { reopen(); });
     }
@@ -501,6 +508,30 @@ void MacApplication::remove(MacDocumentWindow *document) {
     document->deleteLater();
     updateTabs(); saveTabs();
     if(m_quitting && m_documents.empty()) QTimer::singleShot(0,qApp,[] { QCoreApplication::exit(0); });
+}
+bool MacApplication::quitForUpdate() {
+    for (auto *document : m_documents) {
+        if (document->saveSheet || document->closeSheet || (document->workspace && document->workspace->property("nativeDialogPending").toBool()))
+            return false;
+    }
+    if (m_documents.empty()) {
+        QTimer::singleShot(0, qApp, [] { QCoreApplication::exit(0); });
+        return true;
+    }
+    requestQuit();
+    return m_quitting;
+}
+void MacApplication::checkForUpdatesOnStartup() {
+    if (m_updater) m_updater->checkOnStartup();
+}
+void MacApplication::presentUpdateDialog() {
+    if (auto *workspace = activeWorkspace()) {
+        QMetaObject::invokeMethod(workspace, "showUpdateDialog");
+        return;
+    }
+    QTimer::singleShot(500, this, [this] {
+        if (auto *workspace = activeWorkspace()) QMetaObject::invokeMethod(workspace, "showUpdateDialog");
+    });
 }
 bool MacApplication::requestQuit() {
     if(m_documents.empty()) return false;

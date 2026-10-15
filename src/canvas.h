@@ -145,8 +145,17 @@ class MindCanvas : public QQuickItem {
     void keyPressEvent(QKeyEvent *) override;
     void keyReleaseEvent(QKeyEvent *) override;
 
+  public:
+    QVariantMap renderCacheStats() const {
+        return {{"textureUploads", qulonglong(m_textureUploads.load())},
+                {"branchTessellations", qulonglong(m_branchTessellations.load())},
+                {"textureBytes", qlonglong(m_textureBytes.load())},
+                {"meshBytes", qlonglong(m_meshBytes.load())}};
+    }
   private:
     friend class CanvasTest;
+    std::atomic<quint64> m_textureUploads{0}, m_branchTessellations{0};
+    std::atomic<qsizetype> m_textureBytes{0}, m_meshBytes{0};
     struct DrawNode {
         int id;
         QRectF rect;
@@ -157,6 +166,7 @@ class MindCanvas : public QQuickItem {
         qreal taskOpacity = 0;
         qreal completion = -1;
         QVector<MapDrawing::BranchStroke> trunk;
+        quint64 geometryKey = 0;
     };
     struct Label {
         int id;
@@ -172,6 +182,8 @@ class MindCanvas : public QQuickItem {
         qreal width = 1.5;
         Qt::PenStyle stroke = Qt::SolidLine;
         QVector<MapDrawing::BranchStroke> artistic;
+        quint64 geometryKey = 0;
+        bool dimmed = false;
     };
     struct BranchCache {
         QPointF a,b;
@@ -181,8 +193,13 @@ class MindCanvas : public QQuickItem {
         int depth=0, endReach=0;
         bool vertical=false,detailed=false;
         QVector<MapDrawing::BranchStroke> geometry;
+        quint64 key = 0, lastUsed = 0;
+        qsizetype bytes = 0;
     };
-    QHash<int,BranchCache> m_branchCache;
+    QHash<int,BranchCache> m_branchCache, m_trunkCache;
+    quint64 m_nextGeometryKey = 1;
+    QHash<int,NodeAppearance> m_appearances;
+    QHash<int,int> m_reachBelow;
     QPointer<QQuickWindow> m_gestureWindow;
     bool m_nativeGestureFilterInstalled = false;
 #ifdef Q_OS_WIN

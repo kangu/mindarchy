@@ -24,6 +24,7 @@ FocusScope {
     property int codingUpdateNodeId: 0
     property string codingUpdateTitle: ""
     function openCodingAgentDialog() { codingAgentDialog.open() }
+    function showUpdateDialog() { updateDialog.open() }
     function showCodingSessionUpdate(rootId, nodeId, title) {
         codingUpdateRootId = rootId; codingUpdateNodeId = nodeId; codingUpdateTitle = title
         codingUpdateToast.open()
@@ -41,7 +42,7 @@ FocusScope {
     readonly property bool canMergeWindows: hostWindow.canMergeWindows
     readonly property bool outlineVisible: hostWindow.outlineVisible && width >= 545
     readonly property bool inspectorVisible: hostWindow.inspectorVisible
-    readonly property bool modalInteraction: shareDialog.visible || closeDialog.visible || dateDialog.visible || nodeTemplateDialog.visible || openDialog.visible || saveDialog.visible || imageDialog.visible || quitPending
+    readonly property bool modalInteraction: shareDialog.visible || closeDialog.visible || dateDialog.visible || nodeTemplateDialog.visible || openDialog.visible || saveDialog.visible || imageDialog.visible || updateDialog.opened || quitPending
     readonly property bool modalTabBlocked: modalInteraction
     function commitForTabSwitch() { return !modalInteraction && commitEditor("") }
     function focusDocument() { canvas.forceActiveFocus() }
@@ -331,6 +332,10 @@ FocusScope {
     CodingAgentDialog {
         id: codingAgentDialog; parent: window.hostWindow.Overlay.overlay; settings: typeof handoffSettings !== "undefined" ? handoffSettings : null
         width: Math.min(520, window.width - 40); anchors.centerIn: parent
+    }
+    UpdateDialog {
+        id: updateDialog; parent: window.hostWindow.Overlay.overlay
+        width: Math.min(640, window.width - 40); anchors.centerIn: parent
     }
 
     Popup {
@@ -952,8 +957,10 @@ FocusScope {
                         text: Qt.platform.os === "osx" ? qsTr("Split into sentences · ⇧⌘J") : qsTr("Split into sentences · Ctrl+Shift+J")
                         property color controlFill: canvas.creationHandleFill
                         property color controlInk: controller.canvasColor
-                        property bool actionAvailable: canvas.selectedNodeActionRect.width > 0 &&
-                            controller.selection.length === 1 && controller.selectedSentenceCount > 1 && !canvas.editing
+                        readonly property bool selectionCanSplit: controller.selection.length === 1 &&
+                            controller.selectedSentenceCount > 1
+                        property bool actionAvailable: selectionCanSplit &&
+                            canvas.selectedNodeActionRect.width > 0 && !canvas.editing
                         implicitWidth: 24; implicitHeight: 24
                         padding: 4
                         focusPolicy: Qt.NoFocus
