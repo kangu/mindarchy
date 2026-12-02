@@ -33,6 +33,40 @@
 
 namespace {
 constexpr int MaxNodes = 10000, MaxText = 16384, MaxDepth = 512;
+// Structural validation is independent of layout, visibility, and text measurement.
+// In particular, folded or disconnected branches must never escape these checks.
+QString structureError(const QHash<int,MapNode> &nodes, const QVector<QPair<int,int>> &connections) {
+    if(nodes.isEmpty() || nodes.size()>MaxNodes) return QStringLiteral("Invalid node count.");
+    const auto root=nodes.constFind(1);
+    if(root==nodes.cend() || root->parent!=-1) return QStringLiteral("Root node 1 is missing or invalid.");
+    for(auto it=nodes.cbegin();it!=nodes.cend();++it) {
+        if(it.key()<1 || it.key()>1000000000 || it->id!=it.key()) return QStringLiteral("Invalid node identity.");
+        if(it.key()!=1 && (it->parent<1 || !nodes.contains(it->parent))) return QStringLiteral("A node is detached or has a missing parent.");
+    }
+    QSet<int> visited;
+    QVector<QPair<int,int>> pending{{1,0}};
+    while(!pending.isEmpty()) {
+        const auto [id,depth]=pending.takeLast();
+        const auto node=nodes.constFind(id);
+        if(node==nodes.cend() || visited.contains(id) || depth>MaxDepth)
+            return QStringLiteral("Tree contains a cycle, duplicate child, missing node, or excessive depth.");
+        visited.insert(id);
+        for(int child:node->children) {
+            const auto target=nodes.constFind(child);
+            if(target==nodes.cend() || target->parent!=id) return QStringLiteral("Parent and child links disagree.");
+            pending.append({child,depth+1});
+        }
+    }
+    if(visited.size()!=nodes.size()) return QStringLiteral("Tree contains disconnected nodes.");
+    QSet<QPair<int,int>> edges;
+    for(auto edge:connections) {
+        if(edge.first>edge.second) std::swap(edge.first,edge.second);
+        if(edge.first==edge.second || !nodes.contains(edge.first) || !nodes.contains(edge.second) || edges.contains(edge))
+            return QStringLiteral("Invalid relationship endpoint or duplicate relationship.");
+        edges.insert(edge);
+    }
+    return {};
+}
 // Qt serializes the editor's default family on body. Keep that default
 // inherited from the theme; explicit font choices remain on text spans.
 QString inheritedThemeFont(QString html, const QString &family) {
@@ -133,7 +167,9 @@ Engine::State Engine::state() const {
             m_manual, m_selected,    m_nextId, m_selection, m_handoffSessions,
             m_handoffCollectionId, m_codingSessionVisualStates};
 }
-void Engine::restore(const State &s) {
+bool Engine::restore(const State &s) {
+    const auto error=structureError(s.nodes,s.connections);
+    if(!error.isEmpty()) return fail("Change cancelled: "+error);
     ++m_documentRevision;
     m_nodes = s.nodes;
     m_connections = s.connections;
@@ -149,9 +185,10 @@ void Engine::restore(const State &s) {
     m_handoffCollectionId = s.handoffCollectionId;
     m_codingSessionVisualStates = s.codingSessionVisualStates;
     m_error.clear();
-    rebuild();
+    return rebuild();
 }
 void Engine::checkpoint() {
+    rememberEdit();
     ++m_documentRevision;
     m_undo.append(state());
     m_redo.clear();
@@ -164,6 +201,11 @@ void Engine::checkpoint() {
         retained -= m_undo.first().nodes.size();
         m_undo.removeFirst();
     }
+}
+void Engine::rememberEdit() {
+    // Keep the command's starting state through intermediate layout passes.
+    // A rejected edit must also restore redo entries cleared by checkpoint().
+    m_editRollback=EditRollback{state(),m_undo,m_redo};
 }
 bool Engine::fail(const QString &text) {
     m_error = text;
@@ -236,7 +278,18 @@ bool Engine::measureText(const QString &text, bool task, TextMeasure &result, do
     result = {text, doc.toPlainText(), task, QSizeF(width + 30 + (task ? 20 : 0), height), fixedWidth, font.family(), depth};
     return true;
 }
-void Engine::rebuild() {
+bool Engine::rebuild() {
+    const auto error=structureError(m_nodes,m_connections);
+    if(!error.isEmpty()) {
+        if(m_editRollback && structureError(m_editRollback->before.nodes,m_editRollback->before.connections).isEmpty()) {
+            auto rollback=std::move(*m_editRollback);
+            m_editRollback.reset();
+            m_undo=std::move(rollback.undo); m_redo=std::move(rollback.redo);
+            m_textCache.clear();
+            restore(rollback.before);
+        }
+        return fail("Change cancelled: "+error);
+    }
     QElapsedTimer timer;
     timer.start();
     // Include folded descendants; task completion is document state, not visibility.
@@ -385,6 +438,7 @@ void Engine::rebuild() {
     m_layoutMs = timer.nsecsElapsed() / 1000000.0;
     emit outlineChanged();
     emit changed();
+    return true;
 }
 NodeAppearance Engine::appearance(int id) const {
     const auto it = m_nodes.constFind(id);
@@ -511,7 +565,7 @@ void Engine::add(int parent, int after, QString kind, QString dateView, std::opt
     m_nodes[parent].folded = false;
     m_selected = n.id;
     m_selection = {n.id};
-    rebuild();
+    if(!rebuild()) return;
     if (m_manual) {
         QHash<int,QPointF> desired;
         const auto correction=previousNodes[parent].rect.center()-m_nodes[parent].rect.center();
@@ -533,7 +587,7 @@ void Engine::add(int parent, int after, QString kind, QString dateView, std::opt
                 node.manualOffset=relative-(base-m_layoutRects[node.parent].center());
             } else node.manualOffset=(desired[id]-base)-(desired[node.parent]-m_layoutRects[node.parent].center());
         }
-        rebuild();
+        if(!rebuild()) return;
     }
     if(kind=="text" && requestEdit) emit editRequested(n.id);
 }
@@ -686,8 +740,7 @@ bool Engine::setText(int id, QString text) {
     checkpoint();
     m_textCache.insert(id, measurement);
     m_nodes[id].text = text;
-    rebuild();
-    return true;
+    return rebuild();
 }
 int Engine::selectedSentenceCount() const {
     if (!m_nodes.contains(m_selected) || m_selection.size() != 1 || m_nodes.value(m_selected).kind != "text")
@@ -741,7 +794,7 @@ bool Engine::splitSelectedIntoSentences() {
                 node.manualOffset = (desired - parentDesired) - (base - m_layoutRects.value(node.parent).center());
             }
         }
-        rebuild();
+        if(!rebuild()) return false;
     }
     int after = id;
     for (int i = 1; i < sentences.size(); ++i) {
@@ -822,6 +875,9 @@ void Engine::navigate(QString direction, bool extend) {
 void Engine::undo() {
     if (m_undo.isEmpty())
         return;
+    const auto error=structureError(m_undo.last().nodes,m_undo.last().connections);
+    if(!error.isEmpty()) { fail("Undo cancelled: "+error); return; }
+    rememberEdit();
     m_redo.append(state());
     State s = m_undo.takeLast();
     restore(s);
@@ -829,6 +885,9 @@ void Engine::undo() {
 void Engine::redo() {
     if (m_redo.isEmpty())
         return;
+    const auto error=structureError(m_redo.last().nodes,m_redo.last().connections);
+    if(!error.isEmpty()) { fail("Redo cancelled: "+error); return; }
+    rememberEdit();
     m_undo.append(state());
     State s = m_redo.takeLast();
     restore(s);
@@ -932,7 +991,7 @@ bool Engine::moveBranches(const QSet<int> &selection,int parent,int beforeId,QPo
             if(std::abs(offset.x())>1e6 || std::abs(offset.y())>1e6) return fail("Move exceeds manual placement limits.");
             candidate.m_nodes[id].manualOffset=offset;
         }
-        candidate.rebuild();
+        if(!candidate.rebuild()) return fail(candidate.error());
     } else {
         int depth=0;
         for(int p=parent;p>=0;p=m_nodes[p].parent) ++depth;
@@ -949,7 +1008,7 @@ bool Engine::moveBranches(const QSet<int> &selection,int parent,int beforeId,QPo
         int index=beforeId<0?children.size():children.indexOf(beforeId);
         for(int id:roots) { children.insert(index++,id); candidate.m_nodes[id].parent=parent; }
         candidate.m_nodes[parent].folded=false;
-        candidate.rebuild();
+        if(!candidate.rebuild()) return fail(candidate.error());
         if(m_manual) {
             // Topology changes alter layout bases. Recompute local offsets so
             // unrelated branches stay put and each moved subtree stays intact.
@@ -989,12 +1048,11 @@ bool Engine::moveBranches(const QSet<int> &selection,int parent,int beforeId,QPo
                 if(std::abs(offset.x())>1e6 || std::abs(offset.y())>1e6) return fail("Move exceeds manual placement limits.");
                 node.manualOffset=offset;
             }
-            candidate.rebuild();
+            if(!candidate.rebuild()) return fail(candidate.error());
         }
     }
     if(candidate.documentBytes(m_documentPath)==documentBytes()) return false;
-    checkpoint(); restore(candidate.state());
-    return true;
+    checkpoint(); return restore(candidate.state());
 }
 void Engine::moveManual(int id, double dx, double dy) {
     // Offsets belong to the parent's local growth direction. Pointer movement
@@ -1242,7 +1300,7 @@ bool Engine::applyHandoffEvent(const mindarchy::HandoffEvent &event, QString *er
         m_handoffSessions.insert(event.sessionId, session);
     }
 
-    rebuild();
+    if(!rebuild()) { if(error) *error=m_error; return false; }
     if (m_manual && !previousRects.isEmpty()) {
         QVector<int> ordered = m_visible;
         std::sort(ordered.begin(), ordered.end(), [this](int a, int b) { return m_nodes.value(a).depth < m_nodes.value(b).depth; });
@@ -1262,7 +1320,7 @@ bool Engine::applyHandoffEvent(const mindarchy::HandoffEvent &event, QString *er
             if (mirror) desired.setX(-desired.x());
             m_nodes[id].manualOffset = desired - base;
         }
-        rebuild();
+        if(!rebuild()) { if(error) *error=m_error; return false; }
     }
     if (error) error->clear();
     return true;
@@ -1348,6 +1406,8 @@ bool Engine::edited() const {
     return m_edited;
 }
 bool Engine::save(QString path) {
+    const auto error=structureError(m_nodes,m_connections);
+    if(!error.isEmpty()) return fail("Map was not saved; the previous file is unchanged. "+error);
     QSaveFile file(localPath(path));
     if (!file.open(QIODevice::WriteOnly))
         return fail(file.errorString());
@@ -1364,6 +1424,8 @@ bool Engine::save(QString path) {
     return true;
 }
 bool Engine::saveRecovery(const QString &path, const QVariantMap &ui) {
+    const auto error=structureError(m_nodes,m_connections);
+    if(!error.isEmpty()) return fail("Recovery was not saved; the previous snapshot is unchanged. "+error);
     const QJsonObject snapshot{{"format","mindarchy-recovery"},{"version",1},
         {"originalPath",m_documentPath},{"document",QJsonDocument::fromJson(documentBytes()).object()},
         {"baseline",QString::fromLatin1(m_savedBytes.toBase64())},{"ui",QJsonObject::fromVariantMap(ui)}};
@@ -1608,7 +1670,7 @@ bool Engine::loadDocumentBytes(const QByteArray &bytes, const QString &path) {
     m_manual = obj["manual"].toBool();
     m_selected = 1;
     m_selection = {1};
-    rebuild();
+    if(!rebuild()) return false;
     m_documentPath = localPath(path);
     m_savedBytes = documentBytes();
     m_checkedRevision = ~quint64(0);
@@ -1898,7 +1960,7 @@ bool Engine::addMeetingTemplate() {
         m_nodes.insert(section.id,section); m_nodes.insert(entry.id,entry);
     }
     m_nodes.insert(meeting.id,meeting); m_nodes[parent].children.append(meeting.id); m_nodes[parent].folded=false;
-    m_selected=note; m_selection={note}; rebuild(); emit editRequested(note); return true;
+    m_selected=note; m_selection={note}; if(!rebuild()) return false; emit editRequested(note); return true;
 }
 bool Engine::updateMeeting(QString date,QString time,QString attendees) { return updateNodeMeeting(m_selected,date,time,attendees); }
 
@@ -1971,7 +2033,7 @@ bool Engine::addNodeTemplate(QString templateId, QString weekDate) {
         if(i==0) firstTask=task.id;
     }
     m_nodes.insert(week.id,week); m_nodes[parent].children.append(week.id); m_nodes[parent].folded=false;
-    m_selected=firstTask; m_selection={firstTask}; rebuild(); emit editRequested(firstTask); return true;
+    m_selected=firstTask; m_selection={firstTask}; if(!rebuild()) return false; emit editRequested(firstTask); return true;
 }
 
 
@@ -2090,7 +2152,7 @@ bool Engine::pasteBranchData(const QByteArray &bytes) {
     checkpoint();
     m_nodes=validated.m_nodes; m_connections=validated.m_connections; m_nextId=validated.m_nextId;
     m_textCache.clear(); m_selection.clear(); for(int id:roots) m_selection.insert(remap[id]);
-    m_selected=remap[roots.first()]; rebuild();
+    m_selected=remap[roots.first()]; if(!rebuild()) return false;
     emit clipboardMessage(QString("Pasted %1 nodes").arg(imported.nodeCount()-1));
     return true;
 }
@@ -2340,7 +2402,7 @@ bool Engine::applyRemoteDocumentBytes(const QByteArray &bytes,
     };
     State projected = candidate.state();
     preserveLocalIds(projected);
-    candidate.restore(projected);
+    if(!candidate.restore(projected)) return fail(candidate.error());
     if (candidate.documentBytes() == documentBytes()) return true;
     const auto preserveSelection = [](State &next, const State &previous) {
         QHash<QString, int> ids;
@@ -2367,13 +2429,14 @@ bool Engine::applyRemoteDocumentBytes(const QByteArray &bytes,
         }
         stack = rebased;
     };
+    rememberEdit();
     rebaseStack(m_undo);
     rebaseStack(m_redo);
     State next = candidate.state();
     next.nextId = nextLocalId;
     preserveSelection(next, state());
     m_textCache.clear();
-    restore(next);
+    if(!restore(next)) return false;
     m_checkedRevision = ~quint64(0);
     emit changed();
     return true;

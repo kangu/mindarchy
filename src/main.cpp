@@ -168,12 +168,10 @@ int main(int argc, char **argv) {
         if(parser.isSet("document")) paths.prepend(parser.value("document"));
         if(parser.isSet("recover")) paths.prepend(parser.value("recover"));
         paths.append(app.pendingFiles); app.pendingFiles.clear(); paths.removeDuplicates();
-        const auto launch=desktop.startOrForward(paths,parser.isSet("new"),parser.isSet("welcome"));
-        if(launch==MacApplication::Launch::Forwarded) return 0;
-        if(launch==MacApplication::Launch::Failed) { fprintf(stderr,"%s\n",qPrintable(desktop.error())); return 1; }
         // Finder and `open` deliver launch documents as FileOpen events once the
-        // Cocoa event loop runs, i.e. after this point. Wait for them (until the
-        // app activates, bounded) so a file launch never creates Welcome first.
+        // Cocoa event loop runs. Collect them BEFORE single-instance forwarding:
+        // a second installed/build copy would otherwise forward an empty request
+        // and exit before macOS supplies the file it was launched to open.
         if(paths.isEmpty() && !parser.isSet("new") && !parser.isSet("welcome") && QGuiApplication::platformName()=="cocoa") {
             QEventLoop settle;
             QTimer limit; limit.setSingleShot(true);
@@ -185,6 +183,9 @@ int main(int argc, char **argv) {
             QCoreApplication::processEvents();
             paths.append(app.pendingFiles); app.pendingFiles.clear(); paths.removeDuplicates();
         }
+        const auto launch=desktop.startOrForward(paths,parser.isSet("new"),parser.isSet("welcome"));
+        if(launch==MacApplication::Launch::Forwarded) return 0;
+        if(launch==MacApplication::Launch::Failed) { fprintf(stderr,"%s\n",qPrintable(desktop.error())); return 1; }
         app.openFile=[&](QString path) { desktop.openExternal(path); };
         app.requestQuit=[&] { return desktop.requestQuit(); };
         desktop.start(paths,parser.isSet("new"),parser.value("theme"));

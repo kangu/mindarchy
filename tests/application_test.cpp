@@ -14,12 +14,54 @@
 #include <QTextDocument>
 #include <QProcess>
 #include <QImage>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 static QString testThemeDirectory;
 class ApplicationTest : public QObject {
     Q_OBJECT
 public:
     ApplicationTest() { isolateTestSettings(); }
 private slots:
+    void failedExternalOpenShowsError_data() {
+        QTest::addColumn<int>("mode");
+        QTest::newRow("startup") << 0;
+        QTest::newRow("welcome") << 1;
+        QTest::newRow("existing-document") << 2;
+    }
+    void failedExternalOpenShowsError() {
+        QFETCH(int, mode);
+        QTemporaryDir directory;
+        Engine saved;
+        const auto path=directory.filePath("Disconnected map.omm");
+        QVERIFY(saved.save(path));
+        QFile file(path); QVERIFY(file.open(QIODevice::ReadOnly));
+        auto document=QJsonDocument::fromJson(file.readAll()).object(); file.close();
+        auto nodes=document["nodes"].toArray();
+        auto root=nodes[0].toObject(); auto children=root["children"].toArray();
+        const auto detachedId=children.takeAt(0).toInt(); root["children"]=children; nodes[0]=root;
+        for(int i=1;i<nodes.size();++i) {
+            auto node=nodes[i].toObject();
+            if(node["id"].toInt()==detachedId) { node["parent"]=-1; nodes[i]=node; }
+        }
+        document["nodes"]=nodes;
+        QVERIFY(file.open(QIODevice::WriteOnly|QIODevice::Truncate));
+        file.write(QJsonDocument(document).toJson()); file.close();
+        MacApplication app(directory.path());
+        Engine *original=nullptr;
+        if(mode==0) app.start({path},false);
+        else {
+            app.start({},mode==2);
+            if(mode==2) { original=app.activeDocument(); QVERIFY(original->setText(1,"Keep my work")); }
+            QVERIFY(!app.openExternal(path));
+        }
+        auto *home=app.activeWindow(); QVERIFY(home);
+        QVERIFY(home->property("welcomeVisible").toBool());
+        const auto message=home->property("welcomeErrorText").toString();
+        QVERIFY2(message.contains("Disconnected map.omm"),qPrintable(message));
+        QVERIFY2(message.contains("disconnected"),qPrintable(message));
+        if(original) QCOMPARE(original->nodes().value(1).text,QString("Keep my work"));
+    }
     void sharedHistoryOpensIntoWelcomeWorkspaceWithoutChangingLocalDocument() {
         QTemporaryDir directory;
         Engine saved; const auto path=directory.filePath("Kept open.omm"); QVERIFY(saved.save(path));

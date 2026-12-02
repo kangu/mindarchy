@@ -355,7 +355,14 @@ QQuickWindow *MacApplication::open(const QString &path,const QString &theme) {
     return openDocument(path,theme,true,false);
 }
 QQuickWindow *MacApplication::openExternal(const QString &path,const QString &theme) {
-    return openDocument(path,theme,false,true);
+    auto *opened=openDocument(path,theme,false,true);
+    if(!opened && !m_quitting) {
+        const auto message=tr("Could not open %1. %2").arg(QFileInfo(path).fileName(),m_error);
+        auto *home=activeWindow();
+        if(!home || !home->property("welcomeVisible").toBool()) home=openWelcomeWindow();
+        if(home) home->setProperty("welcomeErrorText",message);
+    }
+    return opened;
 }
 QQuickWindow *MacApplication::openDocument(const QString &path,const QString &theme,bool reuseWelcome,bool joinActiveTabGroup) {
     if(m_quitting) return nullptr;
@@ -383,6 +390,7 @@ QQuickWindow *MacApplication::openDocument(const QString &path,const QString &th
         for(auto *document:m_documents) if(document->window==active) ++peerCount;
         m_openTarget=active && peerCount>1 ? active : nullptr;
     }
+    m_error.clear();
     auto *document=new MacDocumentWindow(this,m_nextId++);
     const bool loaded=document->load(path,theme);
     if(joinActiveTabGroup) m_openTarget=previousTarget;
