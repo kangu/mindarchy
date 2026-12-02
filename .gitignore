@@ -10,3 +10,5 @@ artifacts/
 .idea/
 Testing/
 backend/mindarchy-server
+
+.dashboard/

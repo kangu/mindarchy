@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-set(MINDMAP_VERSION "0.1.0" CACHE STRING "Application release version")
+set(MINDMAP_VERSION "0.1.13" CACHE STRING "Application release version")
 project(Mindarchy VERSION ${MINDMAP_VERSION} LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

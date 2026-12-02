@@ -1611,6 +1611,51 @@ public:
         canvas->fit(); QTest::qWait(250);
         if(!dir.isEmpty()) QVERIFY(window->grabWindow().save(dir+"/month-sums.png"));
     }
+    void dateMonthPickerSelectsMonthAndNavigates() {
+        window->setProperty("inspectorVisible",true);
+        auto *tabs=window->findChild<QQuickItem *>("inspectorTabs"); QVERIFY(tabs); tabs->setProperty("currentIndex",1);
+        document->addDateNode("month"); canvas->revealNode(document->selectedId());
+        const int id=document->selectedId();
+        QVERIFY(document->configureDateNode(id,"month","2026-09-08"));
+        auto *title=window->findChild<QObject *>("dateMonthTitle"); QVERIFY(title);
+        auto *anchor=window->findChild<QObject *>("dateNodeAnchor");
+        if (anchor) QVERIFY(!anchor->property("visible").toBool());
+        QVERIFY(window->findChild<QObject *>("dateMonthPrev")!=nullptr);
+        QVERIFY(window->findChild<QObject *>("dateMonthNext")!=nullptr);
+        auto button=[this](const QString &name) {
+            auto *item=window->findChild<QQuickItem *>(name);
+            if (item) { item->forceActiveFocus(); QTest::keyClick(window,Qt::Key_Space); }
+            return item!=nullptr;
+        };
+        QVERIFY(QMetaObject::invokeMethod(title,"clicked"));
+        auto *picker=window->findChild<QObject *>("dateMonthPicker"); QVERIFY(picker);
+        QTRY_VERIFY(picker->property("opened").toBool());
+        auto *content=picker->property("contentItem").value<QQuickItem *>(); QVERIFY(content);
+        QCOMPARE(picker->property("pickerYear").toInt(),2026);
+        const QString shotDir=qEnvironmentVariable("MINDMAP_DATE_MONTH_PICKER_SCREENSHOTS");
+        if(!shotDir.isEmpty()) {QDir().mkpath(shotDir); QTest::qWait(250); QVERIFY(window->grabWindow().save(shotDir+"/date-month-picker.png"));}
+        auto *march=findVisual(content,"dateMonth_3"); QVERIFY(march);
+        QVERIFY(QMetaObject::invokeMethod(march,"clicked"));
+        QTRY_VERIFY(!picker->property("opened").toBool());
+        QCOMPARE(document->nodes().value(id).calendar.anchor,QDate(2026,3,1));
+        QVERIFY(QMetaObject::invokeMethod(title,"clicked"));
+        QTRY_VERIFY(picker->property("opened").toBool());
+        QCOMPARE(picker->property("pickerYear").toInt(),2026);
+        auto *nextYear=findVisual(content,"dateMonthPickerNextYear"); QVERIFY(nextYear);
+        QVERIFY(QMetaObject::invokeMethod(nextYear,"clicked"));
+        QCOMPARE(picker->property("pickerYear").toInt(),2027);
+        auto *may=findVisual(content,"dateMonth_5"); QVERIFY(may);
+        QVERIFY(QMetaObject::invokeMethod(may,"clicked"));
+        QTRY_VERIFY(!picker->property("opened").toBool());
+        QCOMPARE(document->nodes().value(id).calendar.anchor,QDate(2027,5,1));
+        QVERIFY(button("dateMonthNext"));
+        QCOMPARE(document->nodes().value(id).calendar.anchor,QDate(2027,6,1));
+        QVERIFY(button("dateMonthPrev"));
+        QCOMPARE(document->nodes().value(id).calendar.anchor,QDate(2027,5,1));
+        auto *anchor2=window->findChild<QObject *>("dateNodeAnchor");
+        if (anchor2) QVERIFY(!anchor2->property("visible").toBool());
+        tabs->setProperty("currentIndex",0);
+    }
     void dateInspectorStylesAndScaledDayTargets() {
         document->select(2); QVERIFY(document->setNodeKind(2,"date"));
         QVERIFY(document->configureDateNode(2,"month","2026-09-08"));
