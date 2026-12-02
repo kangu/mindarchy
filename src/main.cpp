@@ -19,6 +19,7 @@
 #include "windowplacement.h"
 #include "collaboration/sharesettings.h"
 #include "collaboration/sharecoordinator.h"
+#include "updater.h"
 #include <QCommandLineParser>
 #include <QElapsedTimer>
 #include <QFile>
@@ -167,12 +168,10 @@ int main(int argc, char **argv) {
         if(parser.isSet("document")) paths.prepend(parser.value("document"));
         if(parser.isSet("recover")) paths.prepend(parser.value("recover"));
         paths.append(app.pendingFiles); app.pendingFiles.clear(); paths.removeDuplicates();
-        const auto launch=desktop.startOrForward(paths,parser.isSet("new"),parser.isSet("welcome"));
-        if(launch==MacApplication::Launch::Forwarded) return 0;
-        if(launch==MacApplication::Launch::Failed) { fprintf(stderr,"%s\n",qPrintable(desktop.error())); return 1; }
         // Finder and `open` deliver launch documents as FileOpen events once the
-        // Cocoa event loop runs, i.e. after this point. Wait for them (until the
-        // app activates, bounded) so a file launch never creates Welcome first.
+        // Cocoa event loop runs. Collect them BEFORE single-instance forwarding:
+        // a second installed/build copy would otherwise forward an empty request
+        // and exit before macOS supplies the file it was launched to open.
         if(paths.isEmpty() && !parser.isSet("new") && !parser.isSet("welcome") && QGuiApplication::platformName()=="cocoa") {
             QEventLoop settle;
             QTimer limit; limit.setSingleShot(true);
@@ -184,9 +183,13 @@ int main(int argc, char **argv) {
             QCoreApplication::processEvents();
             paths.append(app.pendingFiles); app.pendingFiles.clear(); paths.removeDuplicates();
         }
+        const auto launch=desktop.startOrForward(paths,parser.isSet("new"),parser.isSet("welcome"));
+        if(launch==MacApplication::Launch::Forwarded) return 0;
+        if(launch==MacApplication::Launch::Failed) { fprintf(stderr,"%s\n",qPrintable(desktop.error())); return 1; }
         app.openFile=[&](QString path) { desktop.openExternal(path); };
         app.requestQuit=[&] { return desktop.requestQuit(); };
         desktop.start(paths,parser.isSet("new"),parser.value("theme"));
+        desktop.checkForUpdatesOnStartup();
         return app.exec();
     }
     if (parser.isSet("nodes"))
@@ -247,12 +250,16 @@ int main(int argc, char **argv) {
         document.setThemeId(parser.value("theme"));
     }
     ShellTheme shellTheme;
+    AppUpdater updater;
+    const bool interactiveLaunch = !parser.isSet("nodes") && !parser.isSet("screenshot") &&
+        !parser.isSet("quit-after") && !parser.isSet("render-benchmark");
     qmlRegisterSingletonInstance("Mindarchy", 1, 0, "ShellTheme", &shellTheme);
     qmlRegisterUncreatableType<Engine>("Mindarchy", 1, 0, "Engine", "Provided by application");
     qmlRegisterType<MindCanvas>("Mindarchy", 1, 0, "MindCanvas");
     QQmlApplicationEngine qml;
     qml.addImageProvider("recent",new RecentPreviewProvider);
     qml.rootContext()->setContextProperty("engine", &document);
+    qml.rootContext()->setContextProperty("appUpdater", &updater);
     ShareCoordinator shareCoordinator(&document);
     qml.rootContext()->setContextProperty("share", &shareCoordinator);
     qml.rootContext()->setContextProperty("deferWindowShow", true);
@@ -329,6 +336,7 @@ int main(int argc, char **argv) {
                 window->raise(); window->requestActivate();
                 QMetaObject::invokeMethod(window, "requestClose", Q_ARG(QVariant, false), Q_ARG(QVariant, true)); break;
             case DocumentSession::QuitAction::Cancel:
+                updater.cancelInstall();
                 QMetaObject::invokeMethod(window, "abortSessionQuit"); break;
             case DocumentSession::QuitAction::Close:
                 QMetaObject::invokeMethod(window, "completeSessionQuit"); break;
@@ -337,6 +345,23 @@ int main(int argc, char **argv) {
         });
         sessionPoll.start(150);
     }
+    auto presentUpdate = [&] {
+        QObject *workspace = window ? window->property("activeWorkspace").value<QObject *>() : nullptr;
+        if (workspace) QMetaObject::invokeMethod(workspace, "showUpdateDialog");
+    };
+    QObject::connect(&updater, &AppUpdater::interfaceRequested, &app, presentUpdate);
+    QObject::connect(&updater, &AppUpdater::offerReady, &app, presentUpdate);
+    updater.setQuitHandler([&] {
+        if (session) { session->beginQuit(); return true; }
+        QObject *workspace = window ? window->property("activeWorkspace").value<QObject *>() : nullptr;
+        if (!workspace) { QCoreApplication::quit(); return true; }
+        return QMetaObject::invokeMethod(workspace, "requestClose", Q_ARG(QVariant, false), Q_ARG(QVariant, true));
+    });
+    QObject::connect(&document, &Engine::quitDecision, &updater, [&](bool accepted) {
+        if (updater.phase() != QLatin1String("installing")) return;
+        if (!accepted) updater.cancelInstall();
+        else if (!session) QCoreApplication::quit();
+    });
     if(window && !parser.isSet("no-window-state") && !parser.isSet("screenshot") &&
        !parser.isSet("quit-after") && !parser.isSet("render-benchmark")) {
         const QString placementFile=recovery ? session->recoveryPath()+".window.ini" : QString();
@@ -375,9 +400,9 @@ int main(int argc, char **argv) {
             },[&] { return document.recentDocuments(); });
         });
     }
-    void installMacHelpMenu(QWindow *);
+    void installMacHelpMenu(QWindow *, std::function<void()>, std::function<void()>);
     if (window && QGuiApplication::platformName() == "cocoa")
-        QTimer::singleShot(0, window, [window] { installMacHelpMenu(window); });
+        QTimer::singleShot(0, window, [window, &updater] { installMacHelpMenu(window, {}, [&updater] { updater.checkNow(); }); });
     void installMacToolbar(QWindow *window);
     if (window && QGuiApplication::platformName() == "cocoa") installMacToolbar(window);
     void installMacWindowMenu(QWindow *, std::function<QVariantList()>, std::function<void(qint64)>);
@@ -541,5 +566,6 @@ int main(int argc, char **argv) {
     }
     if (parser.isSet("quit-after"))
         QTimer::singleShot(parser.value("quit-after").toInt(), &app, [&app] { app.exit(0); });
+    if (interactiveLaunch) updater.checkOnStartup();
     return app.exec();
 }

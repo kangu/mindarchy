@@ -755,6 +755,31 @@ public:
         QVERIFY(QMetaObject::invokeMethod(picker, "accept"));
         QCOMPARE(document->appearance(1).fill.name(QColor::HexArgb), QString("#8040a0e0"));
     }
+    void recoveryDefersOnlyCameraChangesDuringPan() {
+        QTemporaryDir dir; const auto path = dir.filePath("window.recovery");
+        DocumentRecovery recovery(document, window, canvas, path);
+        canvas->initializeView(); QTest::qWait(50);
+        QVERIFY(recovery.checkpoint());
+        auto bytes = [&] { QFile f(path); if (!f.open(QIODevice::ReadOnly)) return QByteArray(); return f.readAll(); };
+        const auto initial = bytes(); QVERIFY(!initial.isEmpty());
+        canvas->panBy(0, -24);
+        QVERIFY(recovery.checkpoint());
+        QCOMPARE(bytes(), initial); // A camera tick must not serialize the document.
+        QTest::qWait(400);
+        QVERIFY(bytes() != initial); // Save the latest camera when motion settles.
+        canvas->panBy(0, -24);
+        canvas->beginEdit(2); type("Draft during pan");
+        QVERIFY(recovery.checkpoint());
+        Engine restored; QVariantMap state;
+        QVERIFY(restored.openRecovery(path, &state));
+        QTextDocument text; text.setHtml(state["text"].toString());
+        QCOMPARE(text.toPlainText(), QString("Draft during pan"));
+        canvas->panBy(0, -24);
+        QVERIFY(recovery.prepareQuit());
+        QVERIFY(restored.openRecovery(path, &state));
+        QCOMPARE(state["view"].toList(), canvas->persistentView());
+        QVERIFY(QMetaObject::invokeMethod(window, "abortSessionQuit"));
+    }
     void recoveryCapturesTypingNotesDateAndQuitWithoutPrompt() {
         QTemporaryDir dir; const auto path=dir.filePath("window.recovery");
         DocumentRecovery recovery(document,window,canvas,path);

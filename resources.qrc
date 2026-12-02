@@ -7,6 +7,7 @@
     <file>qml/PresenceStrip.qml</file>
     <file>qml/DocumentTabStrip.qml</file>
     <file>qml/DesktopMenus.qml</file>
+    <file>qml/UpdateDialog.qml</file>
     <file>qml/icons/menu.svg</file>
     <file>qml/icons/files.svg</file>
     <file>qml/icons/plus.svg</file>

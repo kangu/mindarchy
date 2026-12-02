@@ -244,6 +244,7 @@ class Engine : public QObject {
     void editRequested(int id);
 
   private:
+    friend class EngineTest;
     std::function<QVariantList()> m_listWindows;
     std::function<void(qint64)> m_activateWindow;
     bool addMeetingTemplate();
@@ -260,6 +261,11 @@ class Engine : public QObject {
         int handoffCollectionId = 0;
         QHash<int, CodingSessionVisualState> codingSessionVisualStates;
     };
+    struct EditRollback {
+        State before;
+        QVector<State> undo, redo;
+    };
+    std::optional<EditRollback> m_editRollback;
     QByteArray m_savedBytes;
     quint64 m_documentRevision = 0;
     mutable quint64 m_checkedRevision = ~quint64(0);
@@ -267,9 +273,10 @@ class Engine : public QObject {
     QString m_documentPath;
     QString m_recentDirectory;
     State state() const;
-    void restore(const State &state);
+    bool restore(const State &state);
     void checkpoint();
-    void rebuild();
+    void rememberEdit();
+    bool rebuild();
     void add(int parent, int after = -1, QString kind = "text", QString dateView = "week", std::optional<QPointF> position = {}, bool emptyText = false, bool createCheckpoint = true, bool requestEdit = true, const MapNode *inheritFrom = nullptr, QString initialText = {}, int before = -1);
     bool fail(const QString &error);
     // One entry per current node; font15, zero document margin and renderer padding

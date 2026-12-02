@@ -1,0 +1,9 @@
+{
+    "checkpoints": 50,
+    "max_ms": 0.080375,
+    "measurement": "Actual DocumentRecovery checkpoint with changing camera, no content edits; draft provider is a stub; no UI/frame timing.",
+    "nodes": 10000,
+    "p95_ms": 0.057333,
+    "snapshot_bytes": 2501106,
+    "snapshot_changes": 0
+}

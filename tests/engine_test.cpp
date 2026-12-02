@@ -27,6 +27,110 @@ public slots:
 class EngineTest : public QObject {
     Q_OBJECT
   private slots:
+    void invalidStructureNeverOverwritesDocumentOrRecovery() {
+        Engine e;
+        QTemporaryDir dir;
+        const auto path=dir.filePath("last-good.omm");
+        const auto recovery=dir.filePath("last-good.recovery");
+        QVERIFY(e.save(path)); QVERIFY(e.saveRecovery(recovery,{}));
+        auto read=[](const QString &path) { QFile f(path); if(!f.open(QIODevice::ReadOnly)) return QByteArray(); return f.readAll(); };
+        const auto original=read(path), snapshot=read(recovery);
+        const auto baseline=e.m_savedBytes;
+        e.m_nodes[1].children.removeAll(2); e.m_nodes[2].parent=-1;
+        QVERIFY(!e.save(path)); QVERIFY(!e.error().isEmpty());
+        QCOMPARE(read(path),original); QCOMPARE(e.m_savedBytes,baseline); QCOMPARE(e.documentPath(),path);
+        QVERIFY(!e.save(dir.filePath("new.omm"))); QVERIFY(!QFile::exists(dir.filePath("new.omm")));
+        QVERIFY(!e.saveRecovery(recovery,{})); QCOMPARE(read(recovery),snapshot);
+        QVERIFY(!e.saveRecovery(dir.filePath("new.recovery"),{})); QVERIFY(!QFile::exists(dir.filePath("new.recovery")));
+        Engine reopened; QVERIFY(reopened.open(path));
+        Engine recovered; QVERIFY(recovered.openRecovery(recovery));
+    }
+    void structuralEditRollsBack_data() {
+        QTest::addColumn<int>("corruption");
+        QTest::newRow("second-root") << 0;
+        QTest::newRow("missing-child") << 1;
+        QTest::newRow("parent-mismatch") << 2;
+        QTest::newRow("cycle") << 3;
+        QTest::newRow("duplicate-child") << 4;
+        QTest::newRow("missing-root") << 5;
+        QTest::newRow("missing-relationship-endpoint") << 6;
+        QTest::newRow("wrong-node-identity") << 7;
+        QTest::newRow("folded-parent-mismatch") << 8;
+        QTest::newRow("excessive-depth") << 9;
+    }
+    void structuralEditRollsBack() {
+        QFETCH(int,corruption);
+        Engine e; QVERIFY(e.setText(2,"Keep this edit")); e.undo();
+        const auto before=e.documentBytes(); const int undo=e.m_undo.size(),redo=e.m_redo.size();
+        const auto selected=e.selectedId();
+        bool publishedInvalid=false;
+        connect(&e,&Engine::changed,&e,[&] {
+            Engine observer(nullptr,Engine::InitialContent::Blank);
+            if(!observer.loadDocumentBytes(e.documentBytes(),{})) publishedInvalid=true;
+        });
+        e.checkpoint();
+        if(corruption==0) { e.m_nodes[1].children.removeAll(2); e.m_nodes[2].parent=-1; }
+        if(corruption==1) e.m_nodes[1].children.append(999);
+        if(corruption==2) e.m_nodes[2].parent=3;
+        if(corruption==3) e.m_nodes[2].children.append(1);
+        if(corruption==4) e.m_nodes[1].children.append(2);
+        if(corruption==5) e.m_nodes.remove(1);
+        if(corruption==6) e.m_connections.append({1,999});
+        if(corruption==7) e.m_nodes[2].id=999;
+        if(corruption==8) { e.m_nodes[2].folded=true; e.m_nodes[5].parent=3; }
+        if(corruption==9) {
+            e.m_nodes.clear();
+            for(int id=1;id<=514;++id) {
+                MapNode n; n.id=id; n.parent=id==1?-1:id-1;
+                if(id<514) n.children.append(id+1);
+                e.m_nodes.insert(id,n);
+            }
+        }
+        e.rebuild();
+        QCOMPARE(e.documentBytes(),before); QVERIFY(!publishedInvalid);
+        QCOMPARE(e.selectedId(),selected); QCOMPARE(e.m_undo.size(),undo); QCOMPARE(e.m_redo.size(),redo);
+        QVERIFY(!e.error().isEmpty());
+        e.redo(); QCOMPARE(e.nodes().value(2).text,QString("Keep this edit"));
+    }
+    void invalidUndoAndRedoAreRejectedBeforeChangingHistory() {
+        for(bool redo:{false,true}) {
+            Engine e; QVERIFY(e.setText(2,"Keep this edit")); if(redo) e.undo();
+            auto &history=redo?e.m_redo:e.m_undo;
+            history.last().nodes[2].parent=-1;
+            const auto before=e.documentBytes(); const int undoCount=e.m_undo.size(),redoCount=e.m_redo.size();
+            if(redo) e.redo(); else e.undo();
+            QCOMPARE(e.documentBytes(),before);
+            QCOMPARE(e.m_undo.size(),undoCount); QCOMPARE(e.m_redo.size(),redoCount);
+            QVERIFY(!e.error().isEmpty());
+        }
+    }
+    void rollbackIncludesEarlierPassesOfTheSameCommand() {
+        Engine e; e.setNodeNotes(2,"Keep my notes");
+        const auto before=e.documentBytes();
+        const int history=e.m_undo.size();
+        e.checkpoint();
+        e.m_nodes[2].text="Intermediate edit";
+        QVERIFY(e.rebuild());
+        e.m_nodes[1].children.removeAll(2); e.m_nodes[2].parent=-1;
+        QVERIFY(!e.rebuild());
+        QCOMPARE(e.documentBytes(),before); QCOMPARE(e.m_undo.size(),history);
+        QVERIFY(!e.error().isEmpty());
+    }
+    void structuralCommandsAlwaysProduceReopenableDocuments() {
+        Engine e(nullptr,Engine::InitialContent::Blank);
+        for(int round=0;round<12;++round) {
+            e.select(1); e.addChild(); const int branch=e.selectedId();
+            QVERIFY(e.setText(branch,"First sentence. Second sentence."));
+            QVERIFY(e.splitSelectedIntoSentences());
+            e.select(branch); e.addChild(); const int leaf=e.selectedId();
+            e.moveNode(leaf,1); e.undo(); e.redo();
+            e.select(branch); QVERIFY(e.pasteOutline("Parent\n  Child"));
+            e.select(leaf); e.removeSelected(); e.undo(); e.redo();
+            Engine reopened(nullptr,Engine::InitialContent::Blank);
+            QVERIFY2(reopened.loadDocumentBytes(e.documentBytes(),{}),qPrintable(reopened.error()));
+            QCOMPARE(reopened.nodeCount(),e.nodeCount());
+        }
+    }
     void splitSelectedNodeIntoSentenceSiblingsIsAtomicAndKeepsChildren() {
         Engine engine(nullptr, Engine::InitialContent::Blank);
         engine.addChild();

@@ -1,4 +1,6 @@
 #include "canvas.h"
+#include "scenenodecache.h"
+#include <QSGSimpleTextureNode>
 #include "searchmatch.h"
 #include "viewportstate.h"
 #include <QTemporaryDir>
@@ -20,6 +22,132 @@
 class CanvasTest : public QObject {
     Q_OBJECT
   private slots:
+    void retainedTextureIsReleasedExactlyOnceOnEvictionOrTeardown() {
+        struct Texture : QSGTexture {
+            int &destroyed;
+            explicit Texture(int &count) : destroyed(count) {}
+            ~Texture() override { ++destroyed; }
+            qint64 comparisonKey() const override { return qint64(quintptr(this)); }
+            QSize textureSize() const override { return {8, 8}; }
+            bool hasAlphaChannel() const override { return true; }
+            bool hasMipmaps() const override { return false; }
+        };
+        int destroyed = 0;
+        QSGNode parent;
+        {
+            SceneNodeCache<int> cache;
+            auto makeNode = [&] {
+                auto *node = new QSGSimpleTextureNode;
+                node->setTexture(new Texture(destroyed)); node->setOwnsTexture(true);
+                return node;
+            };
+            auto *node = makeNode(); cache.insert(1, node, 256);
+            syncSceneChildren(&parent, {node}); syncSceneChildren(&parent, {});
+            QCOMPARE(cache.find(1), node); QCOMPARE(destroyed, 0);
+            cache.trim(0, 0); QCOMPARE(destroyed, 1);
+            node = makeNode(); cache.insert(2, node, 256);
+            syncSceneChildren(&parent, {node});
+        }
+        QCOMPARE(destroyed, 2); QCOMPARE(parent.childCount(), 0);
+    }
+    void retainedSceneNodesReuseEvictAndPreservePainterOrder() {
+        struct CountedNode : QSGNode {
+            int &destroyed;
+            explicit CountedNode(int &count) : destroyed(count) {}
+            ~CountedNode() override { ++destroyed; }
+        };
+        QSGNode parent;
+        int destroyed = 0;
+        {
+            SceneNodeCache<int> cache;
+            auto *first = new CountedNode(destroyed), *second = new CountedNode(destroyed);
+            cache.insert(1, first, 40); cache.insert(2, second, 40);
+            syncSceneChildren(&parent, {first, second});
+            QCOMPARE(parent.firstChild(), first); QCOMPARE(first->nextSibling(), second);
+            syncSceneChildren(&parent, {second});
+            QCOMPARE(cache.find(1), first); // Offscreen resources remain reusable.
+            syncSceneChildren(&parent, {second, first});
+            QCOMPARE(parent.firstChild(), second); QCOMPARE(parent.lastChild(), first);
+            QCOMPARE(destroyed, 0);
+            syncSceneChildren(&parent, {});
+            cache.find(2); // First is now the least recently used.
+            cache.trim(40, 2);
+            QVERIFY(!cache.find(1)); QCOMPARE(cache.find(2), second);
+            QCOMPARE(cache.bytes(), qsizetype(40)); QCOMPARE(destroyed, 1);
+            syncSceneChildren(&parent, {second});
+            cache.trim(0, 0); // Never delete something the current frame uses.
+            QCOMPARE(parent.firstChild(), second);
+        }
+        QCOMPARE(destroyed, 2); QCOMPARE(parent.childCount(), 0);
+    }
+    void artisticGeometrySurvivesCullingAndInvalidatesOnStyleOrDetail() {
+        Engine engine; engine.loadFixture(12); engine.setBranchStyle("Sumi branch");
+        engine.select(2); QVERIFY(engine.applyNodeStyle({{"shape", int(NodeShape::Underline)}}));
+        MindCanvas canvas; canvas.setSize({1200, 900}); canvas.setEngine(&engine);
+        canvas.m_animating = false; canvas.m_animationTimer.stop();
+        canvas.restoreView(.78, QPointF(600, 450) - engine.nodes().value(2).rect.center() * .78);
+        const auto key = canvas.m_branchCache.value(2).key;
+        const auto trunk = canvas.m_trunkCache.value(2).key;
+        QVERIFY(key > 0); QVERIFY(trunk > 0);
+        canvas.panBy(0, -10000); canvas.panBy(0, 10000);
+        QCOMPARE(canvas.m_branchCache.value(2).key, key);
+        QCOMPARE(canvas.m_trunkCache.value(2).key, trunk);
+        engine.select(2); QVERIFY(engine.applyNodeStyle({{"branch", "#123456"}}));
+        QVERIFY(canvas.m_branchCache.value(2).key != key);
+        QVERIFY(canvas.m_trunkCache.value(2).key != trunk);
+        const auto styled = canvas.m_branchCache.value(2).key;
+        canvas.zoomAt(canvas.mapFromWorld(engine.nodes().value(2).rect.center()), .5);
+        QVERIFY(canvas.m_branchCache.value(2).key != styled);
+    }
+    void denseVisibleGeometryKeepsStableCacheKeys() {
+        Engine engine; engine.loadFixture(1400); engine.setBranchStyle("Sumi branch");
+        MindCanvas canvas; canvas.setSize({1200, 900}); canvas.setEngine(&engine);
+        canvas.fit();
+        QVERIFY(canvas.m_edges.size() > 1024);
+        const auto nextKey = canvas.m_nextGeometryKey;
+        canvas.refresh();
+        QCOMPARE(canvas.m_nextGeometryKey, nextKey);
+    }
+    void panningPreservesUpdatedStylesAndBranchGeometry() {
+        Engine engine; engine.loadFixture(12);
+        engine.setBranchStyle("Sumi branch");
+        MindCanvas canvas; canvas.setSize({1200, 900}); canvas.setEngine(&engine);
+        auto settle = [&] {
+            canvas.m_animating = false; canvas.m_animationTimer.stop();
+            canvas.restoreView(.78, QPointF(600, 450) - engine.nodes().value(2).rect.center() * .78);
+        };
+        auto styleForChild = [&] {
+            for (const auto &node : canvas.m_draw) if (node.id == 2) return node.appearance;
+            return NodeAppearance{};
+        };
+        settle();
+        engine.select(2);
+        QVERIFY(engine.applyNodeStyle({{"branch", "#123456"}, {"textColor", "#654321"}, {"branchWidth", 7.}}));
+        settle();
+        canvas.panBy(0, -150); // Cross the culling margin and rebuild the viewport.
+        QCOMPARE(styleForChild().branch, QColor("#123456"));
+        QCOMPARE(styleForChild().text, QColor("#654321"));
+        QCOMPARE(styleForChild().branchWidth, 7.);
+        engine.undo(); settle();
+        QVERIFY(styleForChild().branch != QColor("#123456"));
+        const auto beforeTheme = styleForChild().text;
+        engine.setThemeId("midnight"); settle();
+        QVERIFY(styleForChild().text != beforeTheme);
+        // Growing a subtree must update its artistic edge thickness, even
+        // after a pan has populated the geometry cache.
+        engine.select(2); engine.addChild(); canvas.endEdit(); settle();
+        const auto changedEdges = canvas.m_edges;
+        MindCanvas fresh; fresh.setSize(canvas.size()); fresh.setEngine(&engine);
+        fresh.m_animating = false; fresh.m_animationTimer.stop();
+        fresh.restoreView(canvas.zoom(), {canvas.panX(), canvas.panY()});
+        QCOMPARE(changedEdges.size(), fresh.m_edges.size());
+        for (int i = 0; i < changedEdges.size(); ++i) {
+            QCOMPARE(changedEdges[i].artistic.size(), fresh.m_edges[i].artistic.size());
+            for (int j = 0; j < changedEdges[i].artistic.size(); ++j)
+                QCOMPARE(MapDrawing::branchTriangles(changedEdges[i].artistic[j]),
+                         MapDrawing::branchTriangles(fresh.m_edges[i].artistic[j]));
+        }
+    }
     void codingSessionUpdatesDoNotMoveCamera() {
         Engine engine(nullptr, Engine::InitialContent::Blank);
         MindCanvas canvas; canvas.setSize({900, 600}); canvas.setEngine(&engine);

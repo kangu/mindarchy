@@ -1,0 +1,22 @@
+{
+  "dpr": 2,
+  "frame_interval_max_ms": 27.153875,
+  "frame_interval_median_ms": 8.319125,
+  "frame_interval_p95_ms": 11.995334,
+  "frame_interval_p99_ms": 14.264083,
+  "frames_over_25_ms": 1,
+  "frames_over_33_ms": 0,
+  "graphics_api": 6,
+  "height": 900,
+  "measurement": "Full QML diagnostic shell, 78% zoom, 24px vertical sweeps, 10 warmup frames. Metal, DPR 2. Includes compositor scheduling and blank regions; not input latency.",
+  "nodes": 129,
+  "pan_prepare_max_ms": 4.135417,
+  "pan_prepare_p95_ms": 1.043917,
+  "platform": "cocoa",
+  "samples": 601,
+  "scene_build_max_ms": 5.208208,
+  "scene_build_p95_ms": 2.852458,
+  "visible_rendered": 0,
+  "width": 1380,
+  "zoom": 0.78
+}

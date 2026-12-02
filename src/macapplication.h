@@ -32,6 +32,8 @@ public:
     Q_INVOKABLE void dismissWelcomeWindow(qint64 documentId);
     Q_INVOKABLE void openSharedMap(const QString &serverUrl, const QString &mapId);
     bool requestQuit();
+    bool quitForUpdate();
+    void checkForUpdatesOnStartup();
     QVariantList windows() const;
     void activate(qint64 id);
     void reopen();
@@ -59,6 +61,8 @@ private:
     bool prepareTabCommand();
     QVariantList tabSnapshot() const;
     void command(const QString &action, const QString &path);
+    class AppUpdater *m_updater = nullptr;
+    void presentUpdateDialog();
     QString m_directory, m_error;
     QQmlEngine m_qml;
     QWindow m_menuOwner;

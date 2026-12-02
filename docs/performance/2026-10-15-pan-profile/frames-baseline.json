@@ -1,0 +1,22 @@
+{
+  "dpr": 2,
+  "frame_interval_max_ms": 55.575584,
+  "frame_interval_median_ms": 8.335209,
+  "frame_interval_p95_ms": 11.321375,
+  "frame_interval_p99_ms": 21.054875,
+  "frames_over_25_ms": 5,
+  "frames_over_33_ms": 3,
+  "graphics_api": 6,
+  "height": 900,
+  "measurement": "Full QML app, 78% zoom, vertical 24px sweeps, 10 warmup frames, Metal, DPR 2. Includes compositor scheduling, not input latency. Path includes empty regions; visible_rendered is the final frame only.",
+  "nodes": 129,
+  "pan_prepare_max_ms": 31.734292,
+  "pan_prepare_p95_ms": 1.349458,
+  "platform": "cocoa",
+  "samples": 601,
+  "scene_build_max_ms": 4.408958,
+  "scene_build_p95_ms": 1.956709,
+  "visible_rendered": 0,
+  "width": 1380,
+  "zoom": 0.78
+}

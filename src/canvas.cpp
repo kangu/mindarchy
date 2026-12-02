@@ -1,5 +1,6 @@
 #include "appfont.h"
 #include "canvas.h"
+#include "scenenodecache.h"
 #include "canvasshortcuts.h"
 #include "searchmatch.h"
 #include "drawing.h"
@@ -154,26 +155,45 @@ void themedShape(QVector<Vertex> &vertices, QRectF rect, const NodeAppearance &s
     auto border=polygon; if(!border.isEmpty()) border << border.first();
     strokePath(vertices,border,style.borderWidth,style.border,style.borderStyle);
 }
-struct TextureEntry {
-    QSGSimpleTextureNode *node = nullptr;
-    quint64 key = 0;
-};
+QSGGeometryNode *geometryNode() {
+    auto *node = new QSGGeometryNode;
+    auto *geometry = new QSGGeometry(QSGGeometry::defaultAttributes_ColoredPoint2D(), 0);
+    geometry->setDrawingMode(QSGGeometry::DrawTriangles);
+    node->setGeometry(geometry);
+    node->setFlag(QSGNode::OwnsGeometry);
+    auto *material = new QSGVertexColorMaterial;
+    material->setFlag(QSGMaterial::Blending);
+    node->setMaterial(material);
+    node->setFlag(QSGNode::OwnsMaterial);
+    return node;
+}
+void uploadVertices(QSGGeometryNode *node, const QVector<Vertex> &vertices) {
+    auto *geometry = node->geometry();
+    geometry->allocate(vertices.size());
+    auto *out = geometry->vertexDataAsColoredPoint2D();
+    for (int i = 0; i < vertices.size(); ++i) {
+        const auto &v = vertices[i]; out[i].set(v.x, v.y, v.r, v.g, v.b, v.a);
+    }
+    node->markDirty(QSGNode::DirtyGeometry);
+}
 struct Scene : QSGNode {
     quint64 revision = std::numeric_limits<quint64>::max();
     QSGTransformNode *world = new QSGTransformNode;
-    QSGGeometryNode *shapes = new QSGGeometryNode;
-    QHash<int, TextureEntry> texts;
+    QSGNode *geometryLayer = new QSGNode, *textLayer = new QSGNode;
+    SceneNodeCache<quint64> meshes, texts;
+    QVector<QSGGeometryNode *> dynamicNodes;
     Scene() {
         appendChildNode(world);
-        world->appendChildNode(shapes);
-        auto *g = new QSGGeometry(QSGGeometry::defaultAttributes_ColoredPoint2D(), 0);
-        g->setDrawingMode(QSGGeometry::DrawTriangles);
-        shapes->setGeometry(g);
-        shapes->setFlag(OwnsGeometry);
-        auto *material = new QSGVertexColorMaterial;
-        material->setFlag(QSGMaterial::Blending);
-        shapes->setMaterial(material);
-        shapes->setFlag(OwnsMaterial);
+        world->appendChildNode(geometryLayer);
+        world->appendChildNode(textLayer);
+    }
+    ~Scene() override {
+        // Cached nodes own their resources on this same render thread, even
+        // when detached. Dynamic nodes are also kept explicitly below.
+        for (auto *node : dynamicNodes) {
+            if (node->parent()) node->parent()->removeChildNode(node);
+            delete node;
+        }
     }
 };
 } // namespace
@@ -260,6 +280,9 @@ void MindCanvas::setEngine(Engine *e) {
     stopFocusAnimation();
     m_engine = e;
     m_branchCache.clear();
+    m_trunkCache.clear();
+    m_appearances.clear();
+    m_reachBelow.clear();
     if (e) {
         connect(e, &Engine::changed, this, &MindCanvas::documentChanged);
         connect(e, &Engine::documentOpened, this, &MindCanvas::initializeView);
@@ -276,7 +299,13 @@ QRectF MindCanvas::displayRect(int id) const {
         return resized;
     }
     if(m_dragging && m_manualPreview.contains(id)) return m_manualPreview.value(id);
-    QRectF r = m_target.value(id, m_engine ? m_engine->nodes().value(id).rect : QRectF());
+    const auto target = m_target.constFind(id);
+    QRectF r;
+    if (target != m_target.cend()) r = *target;
+    else if (m_engine) {
+        const auto node = m_engine->nodes().constFind(id);
+        if (node != m_engine->nodes().cend()) r = node->rect;
+    }
     if (m_animating && m_previous.contains(id)) {
         const int delay = m_entryDelayMs.value(id, 0);
         double t = std::clamp((m_animationClock.elapsed() - delay) / 180., 0., 1.);
@@ -306,6 +335,30 @@ void MindCanvas::documentChanged() {
     if (focusActive()) {
         if (!m_engine->nodes().contains(m_focusRoot)) exitFocus();
         else { updateFocusIds(); emit focusChanged(); }
+    }
+    // These values depend on document content, never on the camera. Reusing
+    // them avoids resolving every node's theme and tree depth on each pan.
+    m_appearances.clear();
+    for (int id : m_engine->visibleIds())
+        m_appearances.insert(id, m_engine->appearance(id));
+    const auto &nodes = m_engine->nodes();
+    m_reachBelow.clear();
+    for(auto it=nodes.cbegin(); it!=nodes.cend(); ++it) {
+        int id=it.key(), guard=0;
+        while(nodes.contains(id) && guard++<64) {
+            if(m_reachBelow.contains(id)) break;
+            int next=-1, nextReach=0;
+            for(int child:nodes[id].children) if(nodes.contains(child)) {
+                const int childReach=m_reachBelow.value(child,-1);
+                if(childReach<0) { next=child; break; }
+                nextReach=std::max(nextReach,1+childReach);
+            }
+            if(next>=0) { id=next; continue; }
+            m_reachBelow.insert(id,nextReach);
+            id=nodes[id].parent;
+            if(id<0) break;
+            nextReach=0;
+        }
     }
     QHash<int, QRectF> next;
     QHash<int, qreal> nextTasks;
@@ -419,7 +472,6 @@ void MindCanvas::refresh() {
     }
     m_draw.clear();
     m_edges.clear();
-    QSet<int> cachedBranches;
     m_labels.clear();
     if (!m_engine || width() <= 0 || height() <= 0) {
         update();
@@ -431,33 +483,19 @@ void MindCanvas::refresh() {
     auto selected = m_engine->selectedIds();
     bool vertical = m_engine->layout() == "Vertical";
     bool compact = m_engine->layout() == "Compact";
+    const QString branchStyle = m_engine->branchStyle();
+    const bool artistic = artisticBranch(branchStyle);
     const qreal dpr = window() ? window()->effectiveDevicePixelRatio() : 1.;
     qsizetype labelBytes = 0;
     constexpr qsizetype LabelBudget = 64 * 1024 * 1024;
     int bucket = std::clamp(int(std::ceil(std::log2(std::max(1., m_zoom*dpr))*2)), 0, 12);
     double rasterScale = std::pow(2., bucket/2.);
-    QHash<int,int> reachBelow;
-    for(auto it=nodes.cbegin(); it!=nodes.cend(); ++it) {
-        int id=it.key(), guard=0;
-        while(nodes.contains(id) && guard++<64) {
-            if(reachBelow.contains(id)) break;
-            int next=-1, nextReach=0;
-            for(int child:nodes[id].children) if(nodes.contains(child)) {
-                const int childReach=reachBelow.value(child,-1);
-                if(childReach<0) { next=child; break; }
-                nextReach=std::max(nextReach,1+childReach);
-            }
-            if(next>=0) { id=next; continue; }
-            reachBelow.insert(id,nextReach);
-            id=nodes[id].parent;
-            if(id<0) break;
-            nextReach=0;
-        }
-    }
     for (int id : m_engine->visibleIds()) {
-        const auto &n = nodes[id];
+        const auto node = nodes.constFind(id);
+        if (node == nodes.cend()) continue;
+        const auto &n = *node;
         QRectF r = displayRect(id);
-        const auto appearance = m_engine->appearance(id);
+        const auto appearance = m_appearances.value(id);
         QColor color = appearance.branch;
         if (!focusIncludes(id)) color=QColor::fromRgbF(color.redF()*.18+m_canvasColor.redF()*.82,
             color.greenF()*.18+m_canvasColor.greenF()*.82,color.blueF()*.18+m_canvasColor.blueF()*.82);
@@ -477,39 +515,39 @@ void MindCanvas::refresh() {
             }
             if (!vertical) {
                 if (appearance.shape == NodeShape::Underline) b.setY(r.bottom());
-                if (!compact && m_engine->appearance(n.parent).shape == NodeShape::Underline)
+                if (!compact && m_appearances.value(n.parent).shape == NodeShape::Underline)
                     a.setY(parent.bottom());
             }
-            if(artisticBranch(m_engine->branchStyle())) {
-                if(m_engine->appearance(n.parent).shape==NodeShape::Underline)
+            if(artistic) {
+                if(m_appearances.value(n.parent).shape==NodeShape::Underline)
                     a=seatOnTrunk(a,parent,vertical);
                 if(appearance.shape==NodeShape::Underline)
                     b=seatOnTrunk(b,r,false);
             }
             if (QRectF(a, b).normalized().adjusted(-24, -24, 24, 24).intersects(viewport)) {
-                Edge edge{a, b, color, m_engine->branchStyle() == "Angular" || compact,
+                Edge edge{a, b, color, branchStyle == "Angular" || compact,
                           vertical || compact, appearance.branchWidth, appearance.branchStroke};
-                if(artisticBranch(m_engine->branchStyle())) {
-                    cachedBranches.insert(id);
+                if(artistic) {
                     auto &cached=m_branchCache[id];
                     const bool detailed=m_zoom>=.48;
-                    const int parentReach=reachBelow.value(n.parent), childReach=reachBelow.value(id);
-                    if(cached.a!=a || cached.b!=b || cached.style!=m_engine->branchStyle() ||
+                    const int parentReach=m_reachBelow.value(n.parent), childReach=m_reachBelow.value(id);
+                    if(cached.a!=a || cached.b!=b || cached.style!=branchStyle ||
                        cached.tint!=appearance.branch || cached.background!=m_canvasColor ||
                        cached.width!=appearance.branchWidth || cached.depth!=parentReach ||
                        cached.endReach!=childReach ||
                        cached.vertical!=(vertical || compact) || cached.detailed!=detailed) {
-                        cached={a,b,m_engine->branchStyle(),appearance.branch,m_canvasColor,
+                        cached={a,b,branchStyle,appearance.branch,m_canvasColor,
                             appearance.branchWidth,parentReach,childReach,vertical || compact,detailed,
-                            branchGeometry(a,b,m_engine->branchStyle(),vertical || compact,
+                            branchGeometry(a,b,branchStyle,vertical || compact,
                                 appearance.branch,m_canvasColor,appearance.branchWidth,parentReach,quint32(id),m_zoom,childReach)};
+                        cached.key = m_nextGeometryKey++;
+                        for (const auto &stroke : cached.geometry) cached.bytes += stroke.path.size() * sizeof(QPointF) + sizeof(BranchStroke);
                     }
+                    cached.lastUsed = m_geometryRevision;
                     edge.artistic=cached.geometry;
+                    edge.geometryKey=cached.key;
                 }
-                if(!focusIncludes(id)) for(auto &stroke:edge.artistic)
-                    stroke.color=QColor::fromRgbF(stroke.color.redF()*.18+m_canvasColor.redF()*.82,
-                        stroke.color.greenF()*.18+m_canvasColor.greenF()*.82,
-                        stroke.color.blueF()*.18+m_canvasColor.blueF()*.82,stroke.color.alphaF());
+                edge.dimmed = !focusIncludes(id);
                 m_edges.append(edge);
             }
         }
@@ -517,11 +555,28 @@ void MindCanvas::refresh() {
             continue;
         const qreal taskOpacity = taskProgress(id);
         QVector<BranchStroke> trunk;
-        if(appearance.shape==NodeShape::Underline && artisticBranch(m_engine->branchStyle()) && appearance.branchWidth>0)
-            trunk=trunkGeometry(r.bottomLeft(),r.bottomRight(),m_engine->branchStyle(),appearance.branch,m_canvasColor,
-                                appearance.branchWidth,reachBelow.value(id),quint32(id),m_zoom);
+        quint64 trunkKey = 0;
+        if(appearance.shape==NodeShape::Underline && artistic && appearance.branchWidth>0) {
+            auto &cached = m_trunkCache[id];
+            const QPointF a = r.bottomLeft(), b = r.bottomRight();
+            const int reach = m_reachBelow.value(id);
+            const bool detailed = m_zoom >= .48;
+            if (cached.a != a || cached.b != b || cached.style != branchStyle ||
+                cached.tint != appearance.branch || cached.background != m_canvasColor ||
+                cached.width != appearance.branchWidth || cached.depth != reach || cached.detailed != detailed) {
+                cached = {a, b, branchStyle, appearance.branch, m_canvasColor,
+                    appearance.branchWidth, reach, 0, false, detailed,
+                    trunkGeometry(a, b, branchStyle, appearance.branch, m_canvasColor,
+                        appearance.branchWidth, reach, quint32(id), m_zoom)};
+                cached.key = m_nextGeometryKey++;
+                for (const auto &stroke : cached.geometry) cached.bytes += stroke.path.size() * sizeof(QPointF) + sizeof(BranchStroke);
+            }
+            cached.lastUsed = m_geometryRevision;
+            trunk = cached.geometry;
+            trunkKey = cached.key;
+        }
         m_draw.append({id, r, color, appearance, selected.contains(id) || m_marqueeHits.contains(id), n.folded, taskOpacity > 0, n.checked,
-            m_engine->manual() && m_engine->layout()=="Horizontal" && r.center().x()<displayRect(1).center().x(), !focusIncludes(id), taskOpacity, n.taskChildren>0 ? qreal(n.completedTaskChildren)/n.taskChildren : -1, trunk});
+            m_engine->manual() && m_engine->layout()=="Horizontal" && r.center().x()<displayRect(1).center().x(), !focusIncludes(id), taskOpacity, n.taskChildren>0 ? qreal(n.completedTaskChildren)/n.taskChildren : -1, trunk, trunkKey});
         if ((m_zoom < .28 || editingId() == id) && n.image.empty())
             continue;
         // Task conversion changes padding, not the text's wrapping width.
@@ -612,9 +667,25 @@ void MindCanvas::refresh() {
             m_edges.append({a, b, focusIncludes(link.first) && focusIncludes(link.second) ? QColor("#efb86f")
                 : QColor::fromRgbF(.18*.94+.82*m_canvasColor.redF(),.18*.72+.82*m_canvasColor.greenF(),.18*.44+.82*m_canvasColor.blueF()), false, false});
     }
-    // Keep only visible connector geometry: panning reuses it without retaining every visited branch.
-    for(auto it=m_branchCache.begin();it!=m_branchCache.end();)
-        if(!cachedBranches.contains(it.key())) it=m_branchCache.erase(it); else ++it;
+    // Bound inactive CPU stroke paths without evicting current-frame keys:
+    // replacing an active key would force unchanged meshes to be tessellated.
+    auto trimPaths = [this](QHash<int, BranchCache> &cache) {
+        qsizetype bytes = 0;
+        for (const auto &entry : cache) bytes += entry.bytes;
+        constexpr qsizetype budget = 2 * 1024 * 1024;
+        if (cache.size() <= 1024 && bytes <= budget) return;
+        auto ids = cache.keys();
+        std::sort(ids.begin(), ids.end(), [&cache](int a, int b) {
+            return cache.value(a).lastUsed < cache.value(b).lastUsed;
+        });
+        for (int id : ids) {
+            if (cache.size() <= 1024 && bytes <= budget) break;
+            if (cache.value(id).lastUsed == m_geometryRevision) continue;
+            bytes -= cache.value(id).bytes; cache.remove(id);
+        }
+    };
+    trimPaths(m_branchCache);
+    trimPaths(m_trunkCache);
     // Bound inactive label memory; textures are culled separately on the render thread.
     qsizetype cachedBytes = 0;
     for (const auto &entry : m_cache)
@@ -647,7 +718,14 @@ QSGNode *MindCanvas::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
         painter.translate(m_pan);
         painter.scale(m_zoom, m_zoom);
         for (const auto &e : m_edges) {
-            if(!e.artistic.isEmpty()) { paintBranches(painter,e.artistic); continue; }
+            if(!e.artistic.isEmpty()) {
+                auto strokes = e.artistic;
+                if (e.dimmed) for (auto &stroke : strokes)
+                    stroke.color = QColor::fromRgbF(stroke.color.redF()*.18 + m_canvasColor.redF()*.82,
+                        stroke.color.greenF()*.18 + m_canvasColor.greenF()*.82,
+                        stroke.color.blueF()*.18 + m_canvasColor.blueF()*.82, stroke.color.alphaF());
+                paintBranches(painter, strokes); continue;
+            }
             painter.setPen(QPen(e.color, e.width, e.stroke));
             if(e.width>0) painter.drawPolyline(edgePath(e.a,e.b,e.angular,e.vertical,m_zoom*window()->effectiveDevicePixelRatio()));
         }
@@ -749,19 +827,48 @@ QSGNode *MindCanvas::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
         m_sceneMs.store(timer.nsecsElapsed() / 1000000.);
         return scene;
     }
+    QVector<QSGNode *> geometryOrder, textOrder;
+    int dynamicIndex = 0;
     QVector<Vertex> vertices;
+    auto flush = [&] {
+        if (vertices.isEmpty()) return;
+        if (dynamicIndex == scene->dynamicNodes.size()) scene->dynamicNodes.append(geometryNode());
+        auto *node = scene->dynamicNodes[dynamicIndex++];
+        uploadVertices(node, vertices);
+        geometryOrder.append(node);
+        vertices.clear();
+    };
+    auto appendMesh = [&](quint64 key, const QVector<BranchStroke> &strokes, bool dimmed) {
+        flush();
+        const quint64 variant = (key << 1) | quint64(dimmed);
+        auto *node = static_cast<QSGGeometryNode *>(scene->meshes.find(variant));
+        if (!node) {
+            QVector<Vertex> mesh;
+            for (const auto &stroke : strokes) {
+                ++m_branchTessellations;
+                QColor color = stroke.color;
+                if (dimmed) color = QColor::fromRgbF(color.redF()*.18 + m_canvasColor.redF()*.82,
+                    color.greenF()*.18 + m_canvasColor.greenF()*.82,
+                    color.blueF()*.18 + m_canvasColor.blueF()*.82, color.alphaF());
+                for (const auto &point : branchTriangles(stroke)) vertex(mesh, point, color);
+            }
+            node = geometryNode();
+            uploadVertices(node, mesh);
+            scene->meshes.insert(variant, node, mesh.size() * sizeof(Vertex));
+        }
+        geometryOrder.append(node);
+    };
     vertices.reserve(m_draw.size() * 12 + m_edges.size() * 24);
     box(vertices, m_cullViewport, m_canvasColor);
     for (const auto &e : m_edges) {
         if(!e.artistic.isEmpty()) {
-            for(const auto &stroke:e.artistic)
-                for(const auto &point:branchTriangles(stroke)) vertex(vertices,point,stroke.color);
+            appendMesh(e.geometryKey, e.artistic, e.dimmed);
             continue;
         }
         strokePath(vertices,edgePath(e.a,e.b,e.angular,e.vertical,m_zoom*window()->effectiveDevicePixelRatio()),e.width,e.color,e.stroke);
     }
     for (const auto &n : m_draw) {
-        const auto vertexStart=vertices.size();
+        auto vertexStart=vertices.size();
         auto style=n.appearance;
         if(m_zoom < .25 && style.shape != NodeShape::Underline && style.shape != NodeShape::Embedded) {
             style.shape=NodeShape::Rectangle;
@@ -777,9 +884,14 @@ QSGNode *MindCanvas::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
             box(vertices, n.rect.adjusted(-2,-2,2,2), QColor("#ACA4DC"), 9);
         if(!shapedOutline && (n.selected || n.id == m_hovered))
             box(vertices,n.rect.adjusted(-1,-1,1,1),m_canvasColor,8);
-        if(!n.trunk.isEmpty())
-            for(const auto &stroke:n.trunk)
-                for(const auto &point:branchTriangles(stroke)) vertex(vertices,point,stroke.color);
+        if(!n.trunk.isEmpty()) {
+            if (n.dimmed) for (auto i = vertexStart; i < vertices.size(); ++i) {
+                auto &v = vertices[i]; v.r = uchar(v.r*.18 + m_canvasColor.red()*.82);
+                v.g = uchar(v.g*.18 + m_canvasColor.green()*.82); v.b = uchar(v.b*.18 + m_canvasColor.blue()*.82);
+            }
+            appendMesh(n.geometryKey, n.trunk, n.dimmed);
+            vertexStart = vertices.size();
+        }
         themedShape(vertices,n.rect,style,m_zoom*window()->effectiveDevicePixelRatio(),!n.trunk.isEmpty());
         if (m_zoom > .28 && n.task) {
             QRectF check(contentRect(n.id,n.rect).left() + 8, contentRect(n.id,n.rect).center().y() - 5, 10, 10);
@@ -873,41 +985,29 @@ QSGNode *MindCanvas::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
         line(vertices,center-QPointF(5/m_zoom,0),center+QPointF(5/m_zoom,0),2/m_zoom,withOpacity(m_canvasColor));
         line(vertices,center-QPointF(0,5/m_zoom),center+QPointF(0,5/m_zoom),2/m_zoom,withOpacity(m_canvasColor));
     }
-    auto *g = scene->shapes->geometry();
-    g->allocate(vertices.size());
-    auto *out = g->vertexDataAsColoredPoint2D();
-    for (int i = 0; i < vertices.size(); i++) {
-        const auto &v = vertices[i];
-        out[i].set(v.x, v.y, v.r, v.g, v.b, v.a);
-    }
-    scene->shapes->markDirty(QSGNode::DirtyGeometry);
-    QSet<int> alive;
-    for (const auto &l : m_labels) {
-        alive.insert(l.id);
-        auto &entry = scene->texts[l.id];
-        if (!entry.node) {
-            entry.node = new QSGSimpleTextureNode;
-            entry.node->setOwnsTexture(true);
-            entry.node->setTexture(window()->createTextureFromImage(l.image));
-            entry.key = l.key;
-            entry.node->setFiltering(QSGTexture::Linear);
-            entry.node->setRect(l.rect);
-            scene->world->appendChildNode(entry.node);
-        } else {
-            if (entry.key != l.key) {
-                entry.node->setTexture(window()->createTextureFromImage(l.image));
-                entry.key = l.key;
-            }
-            entry.node->setRect(l.rect);
+    flush();
+    syncSceneChildren(scene->geometryLayer, geometryOrder);
+    while (scene->dynamicNodes.size() > dynamicIndex) delete scene->dynamicNodes.takeLast();
+    for (const auto &label : m_labels) {
+        auto *node = static_cast<QSGSimpleTextureNode *>(scene->texts.find(label.key));
+        if (!node) {
+            auto *texture = window()->createTextureFromImage(label.image);
+            if (!texture) continue;
+            ++m_textureUploads;
+            node = new QSGSimpleTextureNode;
+            node->setTexture(texture);
+            node->setOwnsTexture(true);
+            node->setFiltering(QSGTexture::Linear);
+            scene->texts.insert(label.key, node, label.image.sizeInBytes());
         }
+        node->setRect(label.rect);
+        textOrder.append(node);
     }
-    for (auto it = scene->texts.begin(); it != scene->texts.end();)
-        if (!alive.contains(it.key())) {
-            scene->world->removeChildNode(it->node);
-            delete it->node;
-            it = scene->texts.erase(it);
-        } else
-            ++it;
+    syncSceneChildren(scene->textLayer, textOrder);
+    scene->meshes.trim(32 * 1024 * 1024, 2048);
+    scene->texts.trim(64 * 1024 * 1024, 1200);
+    m_meshBytes.store(scene->meshes.bytes());
+    m_textureBytes.store(scene->texts.bytes());
     scene->revision = m_geometryRevision;
     m_sceneMs.store(timer.nsecsElapsed() / 1000000.);
     return scene;

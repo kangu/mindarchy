@@ -1,0 +1,49 @@
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -498,6 +498,9 @@
+                 return;
+             }
+             canvas->fit();
++            const double probeZoom = qEnvironmentVariable("MINDARCHY_PAN_PROBE_ZOOM", "0.78").toDouble();
++            canvas->zoomAt(QPointF(canvas->width()/2,canvas->height()/2),probeZoom/canvas->zoom());
++            canvas->panBy(0, -800);
+             struct Sample {
+                 int frame = 0;
+                 QElapsedTimer clock;
+@@ -514,7 +517,7 @@
+                         sample->intervals << interval;
+                         sample->scene << canvas->frameMs();
+                     }
+-                    if (sample->frame++ >= 130) {
++                    if (sample->frame++ >= 610) {
+                         auto percentile = [](QVector<double> values, double p) {
+                             std::sort(values.begin(), values.end());
+                             return values.isEmpty()
+@@ -531,10 +534,17 @@
+                             {"samples", sample->intervals.size()},
+                             {"pan_prepare_p95_ms", percentile(sample->prepare, .95)},
+                             {"scene_build_p95_ms", percentile(sample->scene, .95)},
++                            {"scene_build_max_ms", percentile(sample->scene, 1)},
++                            {"pan_prepare_max_ms", percentile(sample->prepare, 1)},
++                            {"frame_interval_p99_ms", percentile(sample->intervals, .99)},
++                            {"frame_interval_max_ms", percentile(sample->intervals, 1)},
++                            {"frames_over_25_ms", int(std::count_if(sample->intervals.begin(),sample->intervals.end(),[](double v){return v>25;}))},
++                            {"frames_over_33_ms", int(std::count_if(sample->intervals.begin(),sample->intervals.end(),[](double v){return v>33;}))},
++                            {"width", window->width()}, {"height", window->height()}, {"dpr", window->devicePixelRatio()},
+                             {"frame_interval_median_ms", percentile(sample->intervals, .5)},
+                             {"frame_interval_p95_ms", percentile(sample->intervals, .95)},
+                             {"measurement",
+-                             "Full QML app, fit view, scripted pan after10 warmup frames. Frame "
++                             "Full QML app, 78% zoom vertical 24px sweeps, 10 warmup frames. Frame "
+                              "intervals include compositor scheduling; labels omitted at overview "
+                              "zoom. Not input latency."}};
+                         auto bytes = QJsonDocument(report).toJson();
+@@ -544,7 +554,7 @@
+                     }
+                     QElapsedTimer preparation;
+                     preparation.start();
+-                    canvas->panBy(sample->frame % 40 < 20 ? 2 : -2, 0);
++                    canvas->panBy(0, sample->frame % 240 < 120 ? -24 : 24);
+                     if (sample->frame >= 10)
+                         sample->prepare << preparation.nsecsElapsed() / 1000000.;
+                 },

@@ -338,6 +338,7 @@ void installMacWindowMenu(QWindow *window, std::function<QVariantList()> list,
 @interface OMMHelpTarget : NSObject <NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate> {
 @public
     std::function<void()> handoffSettings;
+    std::function<void()> checkForUpdatesAction;
 @private
     NSWindow *aboutWindow;
     NSWindow *shortcutsWindow;
@@ -348,6 +349,7 @@ void installMacWindowMenu(QWindow *window, std::function<QVariantList()> list,
 - (void)showAbout:(id)sender;
 - (void)showShortcuts:(id)sender;
 - (void)showHandoffSettings:(id)sender;
+- (void)checkForUpdates:(id)sender;
 @end
 @implementation OMMHelpTarget
 - (void)showAbout:(id)sender {
@@ -397,6 +399,9 @@ void installMacWindowMenu(QWindow *window, std::function<QVariantList()> list,
 }
 - (void)showHandoffSettings:(id)sender {
     if (handoffSettings) handoffSettings();
+}
+- (void)checkForUpdates:(id)sender {
+    if (checkForUpdatesAction) checkForUpdatesAction();
 }
 - (NSString *)searchableText:(NSString *)text {
     NSString *result=text.lowercaseString;
@@ -565,11 +570,12 @@ void installMacWindowMenu(QWindow *window, std::function<QVariantList()> list,
 }
 @end
 
-void installMacHelpMenu(QWindow *owner, std::function<void()> showHandoffSettings) {
+void installMacHelpMenu(QWindow *owner, std::function<void()> showHandoffSettings, std::function<void()> checkForUpdates) {
     NSMenu *menu=[[[NSMenu alloc] initWithTitle:@"Help"] autorelease];
     NSMenuItem *root=[[[NSMenuItem alloc] initWithTitle:@"Help" action:nil keyEquivalent:@""] autorelease];
     OMMHelpTarget *target=[[OMMHelpTarget alloc] init];
     target->handoffSettings=std::move(showHandoffSettings);
+    target->checkForUpdatesAction=std::move(checkForUpdates);
     NSMenuItem *about=[[[NSMenuItem alloc] initWithTitle:@"About Mindarchy" action:@selector(showAbout:) keyEquivalent:@""] autorelease];
     about.target=target;
     NSMenu *main=NSApp.mainMenu;
@@ -591,7 +597,10 @@ void installMacHelpMenu(QWindow *owner, std::function<void()> showHandoffSetting
     [aboutSeparator release];
     [menu addItem:NSMenuItem.separatorItem];
     NSMenuItem *item=[[[NSMenuItem alloc] initWithTitle:@"Keyboard Shortcuts…" action:@selector(showShortcuts:) keyEquivalent:@""] autorelease];
-    item.target=target; [menu addItem:item]; root.submenu=menu;
+    item.target=target; [menu addItem:item];
+    NSMenuItem *updates=[[[NSMenuItem alloc] initWithTitle:@"Check for Updates…" action:@selector(checkForUpdates:) keyEquivalent:@""] autorelease];
+    updates.target=target; [menu addItem:updates];
+    root.submenu=menu;
     if (target->handoffSettings) {
         NSMenuItem *handoff=[[[NSMenuItem alloc] initWithTitle:@"Coding Agent Handoff…" action:@selector(showHandoffSettings:) keyEquivalent:@""] autorelease];
         handoff.target=target; [menu addItem:NSMenuItem.separatorItem]; [menu addItem:handoff];
@@ -607,7 +616,7 @@ void installMacHelpMenu(QWindow *owner, std::function<void()> showHandoffSetting
 }
 
 void installMacHelpMenu(QWindow *owner) {
-    installMacHelpMenu(owner, {});
+    installMacHelpMenu(owner, {}, {});
 }
 
 @interface OMMFileMenuTarget : NSObject <NSMenuDelegate> {
