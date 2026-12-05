@@ -14,6 +14,25 @@ Built with Qt Quick and C++20, Mindarchy puts Omarchy first while developing a t
 
 Mindarchy is under active development. Platform builds and individual features continue to receive testing and refinement.
 
+## Install the Omarchy binary
+
+On x86_64 Omarchy with Qt 6.12 or newer available from your system repositories, run this in Bash to install Mindarchy 0.1.13. It downloads the prebuilt Arch package, checks its SHA-256, and lets pacman install the application and its runtime dependencies.
+
+```bash
+(
+  set -eu
+  cd "$(mktemp -d)"
+  package=mindarchy-0.1.13-1-x86_64.pkg.tar.zst
+  release=https://github.com/kangu/mindarchy/releases/download/v0.1.13
+  curl -fLO "$release/$package"
+  curl -fLO "$release/SHA256SUMS"
+  sha256sum --check --ignore-missing SHA256SUMS
+  sudo pacman -U --needed "./$package"
+)
+```
+
+Run `mindarchy --version` to verify the installation. Open **Mindarchy** from the application launcher or run `mindarchy` in a terminal. See [GitHub Releases](https://github.com/kangu/mindarchy/releases) for other versions and platforms.
+
 ## What you can do
 
 - **Think at keyboard speed.** Create children and siblings, edit rich text, navigate branches, and reorganize ideas with undo and redo.
@@ -39,7 +58,7 @@ Windows ARM64 currently uses the x64 build through emulation. Native ARM64 Windo
 
 ## Get started
 
-Build the application using the instructions below, then create a blank map or open the included [welcome map](examples/Welcome.omm). The [sample collection](examples/refined-themes) includes maps in several themes.
+After installing Mindarchy, create a blank map or open the [welcome map](examples/Welcome.omm). The [sample collection](examples/refined-themes) includes maps in several themes.
 
 1. Name the central idea.
 2. Press **Tab** to add a child or **Enter** to add a sibling.
@@ -95,7 +114,7 @@ Quick variant for building specific OS:
 
 ```bash
 VERSION=0.1.0 ./scripts/build_macos.sh
-VERSION=0.1.0 ./scripts/build_omarchy.sh
+./scripts/build_omarchy.sh --release
 WINDOWS_QT_DIR='C:\Qt\6.11.2\msvc2022_64' ./scripts/build_windows.sh
 ./scripts/build_all.sh
 ```
@@ -116,7 +135,7 @@ macOS also requires Xcode command-line tools. Windows requires Visual Studio 202
 Install the build dependencies:
 
 ```sh
-sudo pacman -S --needed base-devel cmake qt6-base qt6-declarative qt6-wayland
+sudo pacman -S --needed base-devel cmake qt6-base qt6-declarative qt6-svg qt6-wayland qt6-websockets libsecret
 ```
 
 Build and run:
@@ -127,13 +146,13 @@ cmake --build build --parallel
 ./build/mindarchy
 ```
 
-For a package with desktop integration, run the packaging script on the target Omarchy or Arch machine:
+To rebuild the tagged release package, run the packaging script as a regular user on Omarchy or Arch:
 
 ```sh
-bash scripts/build_omarchy.sh
+bash scripts/build_omarchy.sh --release
 ```
 
-The script writes an architecture-specific package to `artifacts/omarchy` and prints the installation command. Install the generated package with `sudo pacman -U` followed by its path. Build as a regular user.
+The script writes the package to `artifacts/omarchy`. To package a development checkout, omit `--release` and supply the intended version in `VERSION`.
 
 ### macOS
 

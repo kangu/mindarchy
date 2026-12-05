@@ -19,8 +19,8 @@ if [[ "$(uname -s)" != Linux ]]; then
     exec ssh "$OMARCHY_HOST" "$command"
 fi
 
-for tool in makepkg qmake6 make tar; do
-    command -v "$tool" >/dev/null || { echo "Missing $tool; install base-devel, qt6-base, qt6-declarative and qt6-wayland." >&2; exit 1; }
+for tool in makepkg cmake make tar; do
+    command -v "$tool" >/dev/null || { echo "Missing $tool; install base-devel, cmake and the dependencies in packaging/PKGBUILD." >&2; exit 1; }
 done
 [[ $EUID != 0 ]] || { echo 'Run makepkg as a normal user, not root.' >&2; exit 1; }
 [[ -f "$root/packaging/PKGBUILD" ]] || { echo "Missing $root/packaging/PKGBUILD" >&2; exit 1; }
@@ -29,11 +29,14 @@ output="$root/artifacts/omarchy"
 mkdir -p "$output"
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
+cp "$root/packaging/omarchy-qt6-workspace.patch" "$work/"
 
 if (( release )); then
     # Build the checked-in recipe exactly as the official Omarchy repository
     # would: the tag v$pkgver must already be published on GitHub.
-    echo "Building release $version from packaging/PKGBUILD (tag v$version must exist on GitHub)."
+    recipe_version=$(sed -n 's/^pkgver=//p' "$root/packaging/PKGBUILD")
+    [[ -z $version || $version == "$recipe_version" ]] || { echo "VERSION=$version differs from recipe version $recipe_version." >&2; exit 1; }
+    echo "Building release $recipe_version from GitHub tag v$recipe_version."
     cp "$root/packaging/PKGBUILD" "$work/"
 else
     # Package the current working tree through the same checked-in recipe:
@@ -41,12 +44,12 @@ else
     [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'Set VERSION to major.minor.patch (e.g. VERSION=0.1.5).' >&2; exit 1; }
     stage="$work/mindarchy-$version"
     mkdir "$stage"
-    tar -C "$root" -cf - src qml assets packaging prototype.pro resources.qrc fonts.qrc | tar -xf - -C "$stage"
+    tar -C "$root" -cf - src qml assets packaging tools tests skills examples cmake CMakeLists.txt resources.qrc fonts.qrc | tar -xf - -C "$stage"
     tar -C "$work" -czf "$work/mindarchy-$version.tar.gz" "mindarchy-$version"
     checksum=$(cd "$work" && sha256sum "mindarchy-$version.tar.gz" | cut -d' ' -f1)
     sed -e "s/^pkgver=.*/pkgver='$version'/" \
-        -e "s|^source=.*|source=(\"mindarchy-$version.tar.gz\")|" \
-        -e "s/^sha256sums=.*/sha256sums=('$checksum')/" \
+        -e "s|^_archive=.*|_archive='mindarchy-$version.tar.gz'|" \
+        -e "s/^_archive_sha256=.*/_archive_sha256='$checksum'/" \
         "$root/packaging/PKGBUILD" > "$work/PKGBUILD"
     echo "Building working tree as $version (checksum $checksum)."
 fi
