@@ -1,0 +1,22 @@
+--- a/qml/DocumentWorkspace.qml
++++ b/qml/DocumentWorkspace.qml
+@@ -496,5 +496,11 @@
+                                 id: applicationMenu; objectName: "applicationMenu"
+                                 y: applicationMenuButton.height+4; x: applicationMenuButton.width-width
+-                                Component.onCompleted: { if(Qt.platform.os === "linux") { addMenu(desktopMenus.fileMenu); addMenu(desktopMenus.windowMenu); addMenu(desktopMenus.helpMenu) } }
++                                Component.onCompleted: {
++                                    if (Qt.platform.os === "linux") {
++                                        applicationMenu.addMenu(desktopMenus.fileMenu)
++                                        applicationMenu.addMenu(desktopMenus.windowMenu)
++                                        applicationMenu.addMenu(desktopMenus.helpMenu)
++                                    }
++                                }
+                             }
+                         }
+@@ -900,5 +906,5 @@
+                     PresenceStrip {
+                         objectName: "presenceStrip"
+-                        participants: share.presence
++                        participants: share ? share.presence : []
+                         visible: participants && participants.length > 0
+                         anchors.top: parent.top; anchors.right: parent.right

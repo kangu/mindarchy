@@ -1,32 +1,42 @@
 # Maintainer: Radu Stanciu <radu@kangu.ro>
 pkgname=mindarchy
-pkgver=0.1.4
+pkgver=0.1.13
 pkgrel=1
 pkgdesc='A desktop mind map editor'
 arch=('x86_64' 'aarch64')
 url='https://mindarchy.xyz'
 license=('Apache-2.0')
-depends=('qt6-base' 'qt6-declarative' 'qt6-wayland' 'qt6-websockets' 'libsecret')
-makedepends=('gcc' 'make')
-source=("$pkgname-$pkgver.tar.gz::https://github.com/kangu/mindarchy/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('a3d3ba32d2487b99851619ffea99cec7092e93e5d7dbeb4f2eaec122261cbb07')
+depends=('qt6-declarative' 'qt6-svg' 'qt6-wayland' 'qt6-websockets' 'libsecret')
+makedepends=('cmake' 'gcc' 'make' 'qt6-base')
+_archive="$pkgname-$pkgver.tar.gz::https://github.com/kangu/mindarchy/archive/refs/tags/v$pkgver.tar.gz"
+_archive_sha256='d062098c9ae8aa27d5c155d2d0e4f4695c1480a984c10fa6c140ab9ee1c59944'
+source=("$_archive" 'omarchy-qt6-workspace.patch')
+sha256sums=("$_archive_sha256" '2178c675e1302dcd289bac3b2ac81c39eb77ef2dd63e6b9226dd542704cef830')
 options=('!debug')
 # Uninstallation keeps user data: maps and preferences live outside the package.
 
+prepare() {
+    patch -d "$srcdir/$pkgname-$pkgver" -Np1 -i "$srcdir/omarchy-qt6-workspace.patch"
+}
+
 build() {
-    mkdir -p "$srcdir/build"
-    cd "$srcdir/build"
-    qmake6 "$srcdir/$pkgname-$pkgver/prototype.pro" PREFIX=/usr MINDMAP_VERSION="$pkgver"
-    make -j"$(nproc)"
+    cmake -S "$srcdir/$pkgname-$pkgver" -B "$srcdir/build" \
+        -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_CXX_EXTENSIONS=OFF \
+        -DMINDMAP_VERSION="$pkgver" -DBUILD_TESTING=ON
+    cmake --build "$srcdir/build" --target mindarchy mindarchy-handoff
+}
+
+check() {
+    cmake --build "$srcdir/build" --target mindarchy-tests-fast ui_test
+    QT_QPA_PLATFORM=offscreen ctest --test-dir "$srcdir/build" \
+        --output-on-failure --no-tests=error -L '^(fast|critical)$'
+    QT_QPA_PLATFORM=offscreen "$srcdir/build/ui_test" desktopMenusExposeSharedCommands
 }
 
 package() {
-    cd "$srcdir/build"
-    make INSTALL_ROOT="$pkgdir" install
-    # qmake cannot rename files during install, so the full hicolor set lands here.
-    local size
-    for size in 16 24 32 48 64 128 256 512 1024; do
-        install -Dm644 "$srcdir/$pkgname-$pkgver/assets/icons/mindarchy-$size.png" \
-            "$pkgdir/usr/share/icons/hicolor/${size}x${size}/apps/org.mindarchy.app.png"
-    done
+    # Qt embeds the build's major.minor ABI version in the executable.
+    local qt_version
+    qt_version=$(pkg-config --modversion Qt6Core)
+    depends+=("qt6-base>=${qt_version%.*}")
+    DESTDIR="$pkgdir" cmake --install "$srcdir/build"
 }
