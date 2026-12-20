@@ -1,6 +1,9 @@
 #include <QtGlobal>
 #include "macapplication.h"
 #include "shelltheme.h"
+#ifdef Q_OS_LINUX
+#include "omarchyicon.h"
+#endif
 #ifdef Q_OS_WIN
 #include "windowsdialogs.h"
 #include "windowmenubar.h"
@@ -186,6 +189,10 @@ int main(int argc, char **argv) {
         const auto launch=desktop.startOrForward(paths,parser.isSet("new"),parser.isSet("welcome"));
         if(launch==MacApplication::Launch::Forwarded) return 0;
         if(launch==MacApplication::Launch::Failed) { fprintf(stderr,"%s\n",qPrintable(desktop.error())); return 1; }
+#ifdef Q_OS_LINUX
+        if (app.platformName() == "wayland" || app.platformName() == "xcb")
+            OmarchyIcon::setup(app);
+#endif
         app.openFile=[&](QString path) { desktop.openExternal(path); };
         app.requestQuit=[&] { return desktop.requestQuit(); };
         desktop.start(paths,parser.isSet("new"),parser.value("theme"));

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-set(MINDMAP_VERSION "0.1.13" CACHE STRING "Application release version")
+set(MINDMAP_VERSION "0.1.14" CACHE STRING "Application release version")
 project(Mindarchy VERSION ${MINDMAP_VERSION} LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -274,6 +274,14 @@ set_tests_properties(handoff_contract PROPERTIES LABELS "fast;offscreen" TIMEOUT
 
 # Tests are explicitly built by development/release checks, not every app build.
 set(fast_tests liveoperations engine canvas preview manualplacement sharesettings shareclient sharetransport sharecoordinator collaboration_store collaboration_engine_bridge windowplacementoffscreen handoffprotocol codingsession handoffserver updater)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    qt_add_executable(omarchyicon_test tests/omarchyicon_test.cpp resources.qrc)
+    target_include_directories(omarchyicon_test PRIVATE src)
+    target_link_libraries(omarchyicon_test PRIVATE Qt6::Gui Qt6::Test)
+    add_test(NAME omarchyicon COMMAND omarchyicon_test)
+    set_tests_properties(omarchyicon PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    list(APPEND fast_tests omarchyicon)
+endif()
 if(WIN32)
     list(APPEND fast_tests windowstouchpadinput)
 endif()

@@ -67,4 +67,6 @@
     <file>assets/icons/mindarchy-128.png</file>
     <file>assets/icons/mindarchy-256.png</file>
     <file>assets/icons/mindarchy-512.png</file>
+    <file>assets/icons/omarchy/papercraft/org.mindarchy.app.svg.tpl</file>
+    <file>assets/icons/omarchy/arcade/org.mindarchy.app.svg.tpl</file>
 </qresource></RCC>

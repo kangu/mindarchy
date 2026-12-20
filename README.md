@@ -146,6 +146,8 @@ cmake --build build --parallel
 ./build/mindarchy
 ```
 
+On Omarchy, the first graphical launch adds Mindarchy's Papercraft and Arcade templates to `~/.config/omarchy/icons/` and keeps any existing custom icons. The launcher, dock and window icon follow theme and icon set changes. Choose **Original** in Omarchy's icon picker to use the green artwork.
+
 To rebuild the tagged release package, run the packaging script as a regular user on Omarchy or Arch:
 
 ```sh
