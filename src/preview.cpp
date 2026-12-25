@@ -53,13 +53,17 @@ QImage renderMapPreview(const Engine &engine, QSize maximum) {
             if(style.shape==NodeShape::Underline) b.setY(r.bottom());
             if(!compact && engine.appearance(n.parent).shape==NodeShape::Underline) a.setY(parent.bottom());
         }
-        if(MapDrawing::artisticBranch(engine.branchStyle())) {
+        const bool docked=MapDrawing::dockedBranch(engine.branchStyle());
+        if(MapDrawing::artisticBranch(engine.branchStyle()) && !docked) {
             if(engine.appearance(n.parent).shape==NodeShape::Underline)
                 a=MapDrawing::seatOnTrunk(a,parent,vertical);
             if(style.shape==NodeShape::Underline) b=MapDrawing::seatOnTrunk(b,r,false);
         }
         if(style.branchWidth>0) {
-            if(MapDrawing::artisticBranch(engine.branchStyle()))
+            if(docked)
+                MapDrawing::paintBranches(painter,MapDrawing::dockedGeometry(a,b,engine.branchStyle(),vertical,compact,
+                    style.branch,engine.canvasColor(),style.branchWidth,reachBelow.value(id),quint32(id),scale));
+            else if(MapDrawing::artisticBranch(engine.branchStyle()))
                 MapDrawing::paintBranches(painter,MapDrawing::branchGeometry(a,b,engine.branchStyle(),
                     vertical || compact,style.branch,engine.canvasColor(),style.branchWidth,reachBelow.value(n.parent),quint32(id),scale,reachBelow.value(id)));
             else {
@@ -77,9 +81,9 @@ QImage renderMapPreview(const Engine &engine, QSize maximum) {
         painter.setPen(style.borderWidth>0 ? QPen(style.border,style.borderWidth,style.borderStyle) : QPen(Qt::NoPen));
         painter.setBrush(style.fill);
         if(style.shape==NodeShape::Underline) {
-            if(MapDrawing::artisticBranch(engine.branchStyle()) && style.branchWidth>0)
-                MapDrawing::paintBranches(painter,MapDrawing::trunkGeometry(r.bottomLeft(),r.bottomRight(),engine.branchStyle(),
-                    style.branch,engine.canvasColor(),style.branchWidth,reachBelow.value(id),quint32(id),scale));
+            const auto trunk=MapDrawing::trunkGeometry(r.bottomLeft(),r.bottomRight(),engine.branchStyle(),
+                style.branch,engine.canvasColor(),style.branchWidth,reachBelow.value(id),quint32(id),scale);
+            if(!trunk.isEmpty()) MapDrawing::paintBranches(painter,trunk);
             else {
                 painter.setPen(QPen(style.branch,style.branchWidth,style.branchStroke));
                 if(style.branchWidth>0) painter.drawLine(r.bottomLeft(),r.bottomRight());

@@ -36,6 +36,7 @@ struct MapTheme {
     QString description;
     QColor ink, rootFill, rootText;
     bool dark = false;
+    QString collection; // Omarchy or Space; empty for the refined and classic themes
 };
 
 namespace Themes {

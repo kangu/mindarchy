@@ -379,7 +379,7 @@ func validate(d Document) (string, error) {
 		return "", bad("invalid canonical document")
 	}
 	version, ok := integer(props["version"], 1, 1)
-	if props["format"] != "mindarchy" || !ok || version != 1 || !oneOf(props["layout"], "Horizontal", "Vertical", "Compact") || !oneOf(props["spacing"], "Narrow", "Standard", "Wide") || !oneOf(props["branchStyle"], "Rounded", "Angular", "Botanical graphite", "Living oak", "Sumi branch", "Silver birch", "Elven filigree") {
+	if props["format"] != "mindarchy" || !ok || version != 1 || !oneOf(props["layout"], "Horizontal", "Vertical", "Compact") || !oneOf(props["spacing"], "Narrow", "Standard", "Wide") || !oneOf(props["branchStyle"], "Rounded", "Angular", "Botanical graphite", "Living oak", "Sumi branch", "Silver birch", "Elven filigree", "Light beam", "Orbit", "Flight path") {
 		return "", bad("invalid document settings")
 	}
 	manual, ok := props["manual"].(bool)
@@ -393,7 +393,7 @@ func validate(d Document) (string, error) {
 		return "", bad("reserved property")
 	}
 	if theme, exists := props["themeId"]; exists {
-		if !oneOf(theme, "beach-day", "holographic", "retro", "arcade", "lab", "canopy", "atlas", "studio", "nocturne", "porcelain", "omarchy", "sky", "starlight", "sage", "blush", "graphite", "paper", "forest", "midnight") {
+		if !oneOf(theme, "beach-day", "holographic", "retro", "arcade", "lab", "canopy", "atlas", "studio", "nocturne", "porcelain", "omarchy", "sky", "starlight", "sage", "blush", "graphite", "paper", "forest", "midnight", "lightspeed", "red-giant", "nebula", "aurora", "moonbase", "catppuccin", "catppuccin-latte", "ethereal", "everforest", "flexoki-light", "gruvbox", "hackerman", "kanagawa", "last-horizon", "lumon", "lupine", "matte-black", "miasma", "nord", "osaka-jade", "retro-82", "ristretto", "rose-pine", "solitude", "vantablack", "white", "jade-horse", "starship") {
 			return "", bad("invalid theme")
 		}
 	}

@@ -348,7 +348,7 @@ public:
     }
     void branchStylePickerTracksUndo() {
         auto *picker=window->findChild<QObject *>("branchStylePicker"); QVERIFY(picker);
-        QCOMPARE(picker->property("count").toInt(),7);
+        QCOMPARE(picker->property("count").toInt(),10);
         const auto before=document->branchStyle();
         QVERIFY(QMetaObject::invokeMethod(picker,"activated",Q_ARG(int,6)));
         QCOMPARE(document->branchStyle(),QString("Elven filigree"));
@@ -1915,7 +1915,9 @@ public:
         for (const QString &id : {QString("beach-day"), QString("holographic"),
                                   QString("retro"), QString("arcade"),
                                   QString("paper"), QString("forest"), QString("midnight"),
-                                  QString("porcelain"),QString("omarchy"),QString("sky"),QString("starlight"),QString("sage"),QString("blush"),QString("graphite")}) {
+                                  QString("porcelain"),QString("omarchy"),QString("sky"),QString("starlight"),QString("sage"),QString("blush"),QString("graphite"),
+                                  QString("lightspeed"),QString("red-giant"),QString("nebula"),QString("aurora"),QString("moonbase"),
+                                  QString("rose-pine"),QString("osaka-jade"),QString("white")}) {
             auto *card = findVisual(window->contentItem(), "theme-" + id);
             QVERIFY(card);
             // Activating a keyboard-focused Button uses its actual clicked signal path.
@@ -1942,6 +1944,26 @@ public:
         }
         tabs->setProperty("currentIndex", 0);
         canvas->forceActiveFocus();
+    }
+    void themeCollectionFiltersCards() {
+        window->setProperty("inspectorVisible", true);
+        auto *tabs=window->findChild<QQuickItem *>("inspectorTabs"); tabs->setProperty("currentIndex",2);
+        auto *picker=window->findChild<QObject *>("themeCollectionPicker"); QVERIFY(picker);
+        const auto themes=Themes::catalog();
+        for(int index=0;index<5;++index) {
+            picker->setProperty("currentIndex",index);
+            const auto name=picker->property("currentText").toString(); int shown=0;
+            for(const auto &entry:themes) {
+                const auto theme=entry.toMap();
+                auto *card=findVisual(window->contentItem(),"theme-"+theme["id"].toString()); QVERIFY(card);
+                QCOMPARE(card->isVisible(),index==0 || theme["collection"].toString()==name);
+                shown+=card->isVisible();
+            }
+            QVERIFY(shown>=5);
+            const QString dir=qEnvironmentVariable("MINDMAP_THEME_SCREENSHOTS");
+            if(!dir.isEmpty()) { QTest::qWait(250); QDir().mkpath(dir); QVERIFY(window->grabWindow().save(dir+"/collection-"+name+".png")); }
+        }
+        picker->setProperty("currentIndex",0); tabs->setProperty("currentIndex",0);
     }
     void themesPreservePendingNotes() {
         auto *notes = window->findChild<QQuickItem *>("notesEditor");

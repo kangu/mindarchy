@@ -12,11 +12,19 @@ struct BranchStroke {
 };
 QStringList branchStyles();
 bool artisticBranch(const QString &style);
+// Connections that attach at visible points beside each node instead of growing out of it.
+bool dockedBranch(const QString &style);
 // `reach` is how many levels sit below the start of the limb. `endReach` is the same
 // measure at the far end. Leaves stay at a minimum; extra levels thicken only the parents.
 QVector<BranchStroke> branchGeometry(QPointF a, QPointF b, const QString &style,
     bool vertical, QColor tint, QColor background, qreal width, int reach, quint32 seed,
     qreal detail = 1, int endReach = -1);
+// Docked connections leave a launch point beside the parent and arrive at a body beside the
+// child. `compact` routes them down the parent's spine and into the side of the child.
+// The body grows with `endReach`: a leaf is a moon, a topic with details is a planet.
+QVector<BranchStroke> dockedGeometry(QPointF a, QPointF b, const QString &style,
+    bool vertical, bool compact, QColor tint, QColor background, qreal width, int endReach,
+    quint32 seed, qreal detail = 1);
 QVector<BranchStroke> trunkGeometry(QPointF a, QPointF b, const QString &style,
     QColor tint, QColor background, qreal width, int reach, quint32 seed, qreal detail = 1);
 // Slide a connector endpoint onto an underline trunk so the two limbs overlap.

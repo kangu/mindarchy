@@ -1,4 +1,5 @@
 #include "../src/engine.h"
+#include "../src/drawing.h"
 #include "../src/documentsession.h"
 #include <QFile>
 #include <QBuffer>
@@ -1180,15 +1181,18 @@ class EngineTest : public QObject {
         Engine e;
         QCOMPARE(Themes::catalog("porcelain")[1].toMap()["id"].toString(),QString("omarchy"));
         QCOMPARE(Themes::fontFamily("omarchy"),QString("JetBrains Mono"));
-        QSet<QString> families;
+        QSet<QString> families; int omarchy=0;
         for (const auto &entry:e.themes()) {
             const auto theme=entry.toMap();
             e.setThemeId(theme["id"].toString());
             QVERIFY(e.textFamily()!="Helvetica Neue");
             QCOMPARE(e.textFamily(),theme["fontFamily"].toString());
+            // Omarchy variants deliberately share the system's mono.
+            if(theme["collection"]=="Omarchy") { QCOMPARE(e.textFamily(),QString("JetBrains Mono")); ++omarchy; }
             families.insert(e.textFamily());
         }
-        QCOMPARE(families.size(),e.themes().size());
+        QCOMPARE(omarchy,24);
+        QCOMPARE(families.size(),e.themes().size()-omarchy+1);
         e.setThemeId("porcelain"); e.select(1);
         QTextDocument doc; QFont font(e.textFamily()); font.setPixelSize(15);
         doc.setDefaultFont(font); doc.setPlainText("A thoughtful new idea");
@@ -1230,6 +1234,50 @@ class EngineTest : public QObject {
         QCOMPARE(accents.size(),7);
         Engine fresh(nullptr,Engine::InitialContent::Blank);
         QCOMPARE(fresh.themeId(),Themes::defaultId()); QVERIFY(!fresh.edited());
+    }
+    void spaceAndOmarchyThemesAreReadable() {
+        const QStringList space{"lightspeed","red-giant","nebula","aurora","moonbase"};
+        const QStringList omarchy{"catppuccin","catppuccin-latte","ethereal","everforest","flexoki-light","gruvbox","hackerman","kanagawa","last-horizon","lumon","lupine","matte-black","miasma","nord","osaka-jade","retro-82","ristretto","rose-pine","solitude","vantablack","white","jade-horse","starship"};
+        QStringList seenSpace, seenOmarchy;
+        for(const auto &entry:Themes::catalog()) {
+            const auto theme=entry.toMap();
+            if(theme["collection"]=="Space") seenSpace<<theme["id"].toString();
+            if(theme["collection"]=="Omarchy" && theme["id"]!="omarchy") seenOmarchy<<theme["id"].toString();
+        }
+        QCOMPARE(QSet<QString>(seenSpace.begin(),seenSpace.end()),QSet<QString>(space.begin(),space.end()));
+        QCOMPARE(QSet<QString>(seenOmarchy.begin(),seenOmarchy.end()),QSet<QString>(omarchy.begin(),omarchy.end()));
+        for(const auto &id:space+omarchy) {
+            const auto theme=Themes::get(id); QCOMPARE(theme.id,id); QCOMPARE(theme.palette.size(),6);
+            QSet<QString> colors; for(const auto &color:theme.palette) colors.insert(color.name());
+            QCOMPARE(colors.size(),6);
+            for(int depth=0;depth<4;++depth) for(int branch=0;branch<6;++branch) {
+                const auto a=Themes::appearance(id,depth,branch);
+                const auto surface=a.fill.alpha() ? a.fill : theme.canvas;
+                QVERIFY2(Themes::contrastRatio(a.text,surface)>=4.5,qPrintable(id+" text contrast"));
+                QVERIFY2(Themes::contrastRatio(a.branch,theme.canvas)>=3,qPrintable(id+" branch contrast"));
+                QVERIFY2(Themes::contrastRatio(a.task.accent,surface)>=3,qPrintable(id+QString(" task contrast at depth %1").arg(depth)));
+            }
+            QTemporaryDir directory; const auto path=directory.filePath("theme.omm");
+            Engine e; e.setThemeId(id); QVERIFY(e.save(path));
+            Engine loaded; QVERIFY(loaded.open(path)); QCOMPARE(loaded.themeId(),id);
+        }
+        for(const auto &id:space) {
+            Engine e; const auto before=e.branchStyle(); QVERIFY(e.applyThemeRecipe(id));
+            QCOMPARE(e.themeId(),id); QVERIFY(MapDrawing::dockedBranch(e.branchStyle()));
+            e.undo(); QCOMPARE(e.branchStyle(),before);
+            const auto example=QFINDTESTDATA(qPrintable("../examples/space-themes/"+id+".omm"));
+            QVERIFY(!example.isEmpty()); Engine sample; QVERIFY(sample.open(example)); QCOMPARE(sample.themeId(),id);
+        }
+    }
+    void sharingBackendAcceptsEveryThemeAndConnection() {
+        // The Go server validates against its own list; a missing name breaks live sharing.
+        QFile source(QFINDTESTDATA("../backend/internal/liveops/liveops.go"));
+        QVERIFY(source.open(QIODevice::ReadOnly)); const auto text=QString::fromUtf8(source.readAll());
+        for(const auto &entry:Themes::catalog()) {
+            const auto id=entry.toMap()["id"].toString();
+            QVERIFY2(text.contains('"'+id+'"'),qPrintable(id));
+        }
+        for(const auto &style:MapDrawing::branchStyles()) QVERIFY2(text.contains('"'+style+'"'),qPrintable(style));
     }
     void themeCatalogAndAppearance() {
         Engine e;

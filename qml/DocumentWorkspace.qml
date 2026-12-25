@@ -1139,7 +1139,9 @@ FocusScope {
                                 }
                                 Label {
                                     Layout.fillWidth: true; wrapMode: Text.WordWrap
-                                    text: "Artistic branches adapt to light and dark map backgrounds."
+                                    text: ["Light beam", "Orbit", "Flight path"].indexOf(controller.branchStyle) >= 0
+                                        ? "Connects at a point beside each topic. The point grows with the levels below it."
+                                        : "Artistic branches adapt to light and dark map backgrounds."
                                     color: window.muted; font.pixelSize: 11
                                 }
                                 Caption { text: "PLACEMENT" }
@@ -1162,13 +1164,21 @@ FocusScope {
                             ColumnLayout {
                                 visible: inspectorTabs.currentIndex === 2; Layout.fillWidth: true; spacing: 12
                                 Label { text: "Choose a theme"; color: window.ink; font.pixelSize: 17; font.bold: true }
-                                Label { Layout.fillWidth: true; text: "Apply colors and node styles, or include a suggested layout for the new themes."; wrapMode: Text.Wrap; color: window.muted; font.pixelSize: 12 }
+                                Label { Layout.fillWidth: true; text: "Apply colors and node styles, or include the suggested layout and connections where a theme has them."; wrapMode: Text.Wrap; color: window.muted; font.pixelSize: 12 }
                                 CheckBox { objectName: "useThemeLayouts"; text: "Use suggested layout"; checked: window.useThemeLayouts
                                     onClicked: window.useThemeLayouts = checked
-                                    ToolTip.visible: hovered; ToolTip.text: "New themes include an automatic layout recipe. Applies with the theme as one undoable change." }
+                                    ToolTip.visible: hovered; ToolTip.text: "Some themes, including every Space theme, suggest a layout and connection style. Applies with the theme as one undoable change." }
+                                ComboBox {
+                                    id: themeCollection
+                                    objectName: "themeCollectionPicker"
+                                    Layout.fillWidth: true
+                                    model: ["All themes", "Refined", "Space", "Omarchy", "Classic"]
+                                    Accessible.name: "Theme collection"
+                                }
                                 Repeater {
                                     model: controller.themes
                                     delegate: ThemeCard {
+                                        visible: themeCollection.currentIndex === 0 || modelData.collection === themeCollection.currentText
                                         required property var modelData
                                         Layout.fillWidth: true
                                         theme: modelData

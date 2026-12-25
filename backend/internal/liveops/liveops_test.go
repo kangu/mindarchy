@@ -120,6 +120,20 @@ func TestLimitsAndSettings(t *testing.T) {
 		t.Fatal("snapshot size")
 	}
 }
+func TestSpaceAndOmarchySettings(t *testing.T) {
+	d := fixture(t)
+	for _, op := range []Operation{
+		{"set", []string{"props", "themeId"}, "lightspeed"},
+		{"set", []string{"props", "themeId"}, "rose-pine"},
+		{"set", []string{"props", "branchStyle"}, "Light beam"},
+		{"set", []string{"props", "branchStyle"}, "Orbit"},
+		{"set", []string{"props", "branchStyle"}, "Flight path"},
+	} {
+		if _, e := Apply(d, []Operation{op}); e != nil {
+			t.Fatalf("rejected %v: %v", op.Value, e)
+		}
+	}
+}
 func TestUUIDCreationIdempotentAndValuesDetached(t *testing.T) {
 	d := fixture(t)
 	n := map[string]any{"parent": "legacy:1", "order": 0, "text": "new", "notes": "", "folded": false, "task": false, "checked": false, "x": 0, "y": 0}

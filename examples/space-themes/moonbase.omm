@@ -1,0 +1,279 @@
+{
+  "format": "mindarchy",
+  "version": 1,
+  "themeId": "moonbase",
+  "layout": "Horizontal",
+  "spacing": "Wide",
+  "branchStyle": "Flight path",
+  "manual": false,
+  "connections": [],
+  "nodes": [
+    {
+      "id": 1,
+      "parent": -1,
+      "text": "<span style=\"font-size:22px;font-weight:600\">First week on the moon</span>",
+      "children": [
+        2,
+        5,
+        9,
+        13,
+        16,
+        19
+      ],
+      "folded": false,
+      "task": false,
+      "checked": false,
+      "x": 0,
+      "y": 0,
+      "notes": ""
+    },
+    {
+      "id": 2,
+      "parent": 1,
+      "text": "<span style=\"font-size:16px;font-weight:500\">Follow the thought</span>",
+      "children": [
+        3,
+        4
+      ],
+      "folded": false,
+      "task": false,
+      "checked": false,
+      "x": 0,
+      "y": 0,
+      "notes": ""
+    },
+    {
+      "id": 3,
+      "parent": 2,
+      "text": "Start with one line",
+      "children": [],
+      "folded": false,
+      "task": false,
+      "checked": false,
+      "x": 0,
+      "y": 0,
+      "notes": ""
+    },
+    {
+      "id": 4,
+      "parent": 2,
+      "text": "See where it lands",
+      "children": [],
+      "folded": false,
+      "task": false,
+      "checked": false,
+      "x": 0,
+      "y": 0,
+      "notes": ""
+    },
+    {
+      "id": 5,
+      "parent": 1,
+      "text": "<span style=\"font-size:16px;font-weight:500\">The ship</span>",
+      "children": [
+        6,
+        7,
+        8
+      ],
+      "folded": false,
+      "task": true,
+      "checked": false,
+      "x": 0,
+      "y": 0,
+      "notes": ""
+    },
+    {
+      "id": 6,
+      "parent": 5,
+      "text": "Fix the left fin",
+      "children": [],
+      "folded": false,
+      "task": true,
+      "checked": true,
+      "x": 0,
+      "y": 0,
+      "notes": ""
+    },
+    {
+      "id": 7,
+      "parent": 5,
+      "text": "Check the fuel",
+      "children": [],
+      "folded": false,
+      "task": true,
+      "checked": true,
+      "x": 0,
+      "y": 0,
+      "notes": ""
+    },
+    {
+      "id": 8,
+      "parent": 5,
+      "text": "Clean the windows",
+      "children": [],
+      "folded": false,
+      "task": true,
+      "checked": false,
+      "x": 0,
+      "y": 0,
+      "notes": ""
+    },
+    {
+      "id": 9,
+      "parent": 1,
+      "text": "<span style=\"font-size:16px;font-weight:500\">Worlds</span>",
+      "children": [
+        10,
+        12
+      ],
+      "folded": false,
+      "task": false,
+      "checked": false,
+      "x": 0,
+      "y": 0,
+      "notes": ""
+    },
+    {
+      "id": 10,
+      "parent": 9,
+      "text": "The one with the rings",
+      "children": [
+        11
+      ],
+      "folded": false,
+      "task": false,
+      "checked": false,
+      "x": 0,
+      "y": 0,
+      "notes": ""
+    },
+    {
+      "id": 11,
+      "parent": 10,
+      "text": "Bring a camera",
+      "children": [],
+      "folded": false,
+      "task": false,
+      "checked": false,
+      "x": 0,
+      "y": 0,
+      "notes": ""
+    },
+    {
+      "id": 12,
+      "parent": 9,
+      "text": "A quiet place to land",
+      "children": [],
+      "folded": false,
+      "task": false,
+      "checked": false,
+      "x": 0,
+      "y": 0,
+      "notes": ""
+    },
+    {
+      "id": 13,
+      "parent": 1,
+      "text": "<span style=\"font-size:16px;font-weight:500\">Next Saturday</span>",
+      "children": [
+        14,
+        15
+      ],
+      "folded": false,
+      "task": true,
+      "checked": false,
+      "x": 0,
+      "y": 0,
+      "notes": ""
+    },
+    {
+      "id": 14,
+      "parent": 13,
+      "text": "Pack for a week",
+      "children": [],
+      "folded": false,
+      "task": true,
+      "checked": false,
+      "x": 0,
+      "y": 0,
+      "notes": ""
+    },
+    {
+      "id": 15,
+      "parent": 13,
+      "text": "Water the plants",
+      "children": [],
+      "folded": false,
+      "task": true,
+      "checked": true,
+      "x": 0,
+      "y": 0,
+      "notes": ""
+    },
+    {
+      "id": 16,
+      "parent": 1,
+      "text": "<span style=\"font-size:16px;font-weight:500\">The log</span>",
+      "children": [
+        17,
+        18
+      ],
+      "folded": false,
+      "task": false,
+      "checked": false,
+      "x": 0,
+      "y": 0,
+      "notes": ""
+    },
+    {
+      "id": 17,
+      "parent": 16,
+      "text": "What we saw",
+      "children": [],
+      "folded": false,
+      "task": false,
+      "checked": false,
+      "x": 0,
+      "y": 0,
+      "notes": ""
+    },
+    {
+      "id": 18,
+      "parent": 16,
+      "text": "What we missed",
+      "children": [],
+      "folded": false,
+      "task": false,
+      "checked": false,
+      "x": 0,
+      "y": 0,
+      "notes": ""
+    },
+    {
+      "id": 19,
+      "parent": 1,
+      "text": "<span style=\"font-size:16px;font-weight:500\">Home</span>",
+      "children": [
+        20
+      ],
+      "folded": false,
+      "task": false,
+      "checked": false,
+      "x": 0,
+      "y": 0,
+      "notes": ""
+    },
+    {
+      "id": 20,
+      "parent": 19,
+      "text": "Send a postcard",
+      "children": [],
+      "folded": false,
+      "task": false,
+      "checked": false,
+      "x": 0,
+      "y": 0,
+      "notes": ""
+    }
+  ]
+}

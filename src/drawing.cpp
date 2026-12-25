@@ -1,12 +1,16 @@
 #include "appfont.h"
 #include "drawing.h"
 #include <QPainterPath>
+#include <algorithm>
 #include <cmath>
 #include <numbers>
 namespace MapDrawing {
 QStringList branchStyles() {
     return {"Rounded", "Angular", "Botanical graphite", "Living oak", "Sumi branch",
-            "Silver birch", "Elven filigree"};
+            "Silver birch", "Elven filigree", "Light beam", "Orbit", "Flight path"};
+}
+bool dockedBranch(const QString &style) {
+    return style == "Light beam" || style == "Orbit" || style == "Flight path";
 }
 bool artisticBranch(const QString &style) {
     return style != "Rounded" && style != "Angular" && branchStyles().contains(style);
@@ -107,7 +111,8 @@ void paintBranches(QPainter &painter,const QVector<BranchStroke> &strokes) {
     for(const auto &stroke:strokes) {
         const auto outline=limbOutline(ribbon(stroke));
         if(outline.isEmpty()) continue;
-        painter.setBrush(stroke.color); painter.drawPolygon(outline);
+        // Winding keeps strokes solid where they cross themselves, as the GPU mesh does.
+        painter.setBrush(stroke.color); painter.drawPolygon(outline,Qt::WindingFill);
     }
     painter.restore();
 }
@@ -115,6 +120,7 @@ QVector<BranchStroke> branchGeometry(QPointF a,QPointF b,const QString &style,
     bool vertical,QColor tint,QColor background,qreal width,int reach,quint32 seed,qreal detail,int endReach) {
     QVector<BranchStroke> strokes;
     const qreal length=QLineF(a,b).length();
+    if(dockedBranch(style)) return dockedGeometry(a,b,style,vertical,false,tint,background,width,endReach<0?reach:endReach,seed,detail);
     if(!artisticBranch(style) || width<=0 || tint.alpha()==0 || length<.01) return strokes;
     if(endReach<0) endReach=reach;
     const bool dark=(.2126*background.redF()+.7152*background.greenF()+.0722*background.blueF())<.5;
@@ -206,11 +212,170 @@ QVector<BranchStroke> branchGeometry(QPointF a,QPointF b,const QString &style,
     }
     return strokes;
 }
+namespace {
+struct Beam { QColor halo, sheath, core, flare; bool dark; };
+Beam beamOf(QColor tint, QColor background) {
+    const bool dark=Themes::contrastRatio(background,Qt::white)>=Themes::contrastRatio(background,Qt::black);
+    // In the dark a beam burns white inside its colour. On a bright canvas the colour is the core.
+    return dark ? Beam{tint,tint,mix(tint,Qt::white,.72),QColor("#FFF6E4"),true}
+                : Beam{tint,mix(tint,background,.55),tint,mix(tint,Qt::black,.45),false};
+}
+QColor faded(QColor color, qreal alpha) { color.setAlphaF(color.alphaF()*alpha); return color; }
+QVector<BranchStroke> beamStrokes(const QPolygonF &path, const Beam &beam, qreal user, qreal first, qreal last, qreal detail) {
+    QVector<BranchStroke> strokes;
+    const qreal core=1.35*user, opacity=beam.halo.alphaF();
+    if(detail>=.48) {
+        // Thin layers add up to one soft falloff.
+        constexpr int layers=5;
+        for(int i=0;i<layers;++i) {
+            const qreal spread=(12.-2.1*i)*std::min(user,1.4);
+            strokes.append({path,faded(beam.halo,beam.dark ? .035+.018*i : .025+.012*i),core*first+spread,core*last+spread});
+        }
+    }
+    strokes.append({path,beam.sheath,core*first+1.7*user,core*last+1.5*user});
+    strokes.append({path,faded(beam.core,opacity),core*first,core*last});
+    return strokes;
+}
+// A curve measured by distance, so docks, dashes and waypoints keep even spacing.
+struct Track {
+    QPolygonF points;
+    QVector<qreal> along{0};
+    explicit Track(const QPolygonF &path) : points(path) {
+        for(int i=1;i<points.size();++i) along<<along.last()+QLineF(points[i-1],points[i]).length();
+    }
+    qreal length() const { return along.last(); }
+    QPointF at(qreal distance) const {
+        distance=std::clamp(distance,0.,length());
+        const int i=std::clamp(int(std::upper_bound(along.begin(),along.end(),distance)-along.begin()),1,int(points.size())-1);
+        const qreal step=along[i]-along[i-1];
+        return points[i-1]+(points[i]-points[i-1])*(step>0 ? (distance-along[i-1])/step : 0);
+    }
+    QPolygonF part(qreal from, qreal to) const {
+        QPolygonF result{at(from)};
+        for(int i=0;i<points.size();++i) if(along[i]>from && along[i]<to) result<<points[i];
+        return result<<at(to);
+    }
+};
+QPolygonF circlePath(QPointF center, qreal radius, qreal from=0, qreal sweep=2*std::numbers::pi) {
+    QPolygonF path; const int count=std::max(8,int(std::ceil(40*sweep/(2*std::numbers::pi))));
+    for(int i=0;i<=count;++i) { const qreal angle=from+sweep*i/count; path<<center+QPointF(std::cos(angle),std::sin(angle))*radius; }
+    return path;
+}
+}
+QVector<BranchStroke> dockedGeometry(QPointF a,QPointF b,const QString &style,bool vertical,bool compact,
+    QColor tint,QColor background,qreal width,int endReach,quint32 seed,qreal detail) {
+    QVector<BranchStroke> strokes;
+    const QPointF delta=b-a; const qreal span=QLineF(a,b).length();
+    if(!dockedBranch(style) || width<=0 || tint.alpha()==0 || span<.01) return strokes;
+    const bool beamStyle=style=="Light beam", orbit=style=="Orbit", detailed=detail>=.48;
+    const QPointF across(delta.x()<0 ? -1 : 1,0), down(0,delta.y()<0 ? -1 : 1);
+    const QPointF depart=vertical || compact ? down : across, arrive=vertical && !compact ? down : across;
+    const qreal user=std::clamp(width/1.5,.55,2.2), scale=std::clamp(user,.8,1.6);
+    const qreal room=std::min(std::abs(QPointF::dotProduct(delta,depart)),std::abs(QPointF::dotProduct(delta,arrive)));
+    // Bodies need clear space beside the node. Crowded links fall back to the bare path.
+    const bool docks=std::abs(QPointF::dotProduct(delta,arrive))>=26;
+    const qreal body=docks ? (endReach<=0 ? 3.4 : endReach==1 ? 5. : 6.2)*scale : 0;
+    const qreal ring=docks && orbit && endReach>0 ? body+4.2*scale : body;
+    const qreal port=docks && room>=26 ? 3.*scale : 0;
+    const QPointF launch=a+depart*(port ? port+1.5 : 0), arrival=b-arrive*(docks ? ring+2.5 : 0);
+    const QPointF way=arrival-launch;
+    QPolygonF path;
+    if(compact) {
+        // Siblings share the parent's spine, then each turns off beside its own topic.
+        const QPointF corner(launch.x(),arrival.y());
+        const qreal turn=std::min({14.,std::abs(way.x()),std::abs(way.y())});
+        path<<launch;
+        for(int i=0;i<=12;++i) {
+            const qreal t=i/12.,u=1-t;
+            path<<(corner-down*turn)*(u*u)+corner*(2*u*t)+(corner+across*turn)*(t*t);
+        }
+        path<<arrival;
+    } else {
+        const QPointF c1=launch+depart*(std::abs(QPointF::dotProduct(way,depart))*.55);
+        const QPointF c2=arrival-arrive*(std::abs(QPointF::dotProduct(way,arrive))*.55);
+        constexpr int count=48;
+        for(int i=0;i<=count;++i) {
+            const qreal t=qreal(i)/count,u=1-t;
+            path<<launch*(u*u*u)+c1*(3*u*u*t)+c2*(3*u*t*t)+arrival*(t*t*t);
+        }
+    }
+    const Track track(path); const Beam beam=beamOf(tint,background);
+    auto add=[&](const QPolygonF &p,QColor color,qreal first,qreal last) { strokes.append({p,color,first,last}); };
+    // A filled circle is one round stroke whose inner edge meets in the middle.
+    auto disc=[&](QPointF center,qreal radius,QColor color) { add(circlePath(center,radius/2),color,radius,radius); };
+    auto glow=[&](QPointF center,qreal radius,qreal spread) {
+        if(!detailed) return;
+        for(int i=0;i<4;++i) {
+            const qreal size=2*(radius+spread*(1-i/4.));
+            add({center-arrive*.01,center+arrive*.01},faded(tint,beam.dark ? .055+.025*i : .035+.018*i),size,size);
+        }
+    };
+    const QColor lit=mix(tint,Qt::white,beam.dark ? .55 : .4);
+
+    if(beamStyle) {
+        strokes=beamStrokes(path,beam,user,1.35,1,detail);
+        if(port) { glow(launch,port*.8,6*scale); disc(launch,port*.8,faded(beam.flare,tint.alphaF())); }
+        if(docks) {
+            glow(arrival,body,7*scale); disc(arrival,body,tint);
+            if(detailed) disc(arrival-QPointF(body,body)*.22,body*.42,lit);
+        }
+        return strokes;
+    }
+    if(orbit) {
+        add(track.part(0,docks ? track.length()-ring : track.length()),tint,1.25*user,1.25*user);
+        if(port) { disc(launch,port,background); add(circlePath(launch,port*.8),tint,1.2*user,1.2*user); }
+        if(!docks) return strokes;
+        if(ring>body && detailed) {
+            // Each level below adds a moon, so a folded or distant topic still shows its depth.
+            add(circlePath(arrival,ring),faded(tint,.75),.9*user,.9*user);
+            const int moons=std::min(endReach,3); const qreal turn=(seed%628)*.01;
+            for(int i=0;i<moons;++i) {
+                const qreal angle=turn+i*2*std::numbers::pi/moons;
+                const QPointF moon=arrival+QPointF(std::cos(angle),std::sin(angle))*ring;
+                disc(moon,2.3*scale,background); disc(moon,1.5*scale,lit);
+            }
+        }
+        disc(arrival,body,tint);
+        if(detailed) disc(arrival-QPointF(body,body)*.22,body*.42,lit);
+        return strokes;
+    }
+    // Flight path: a dashed course, an open dock at each end and one small ship under way.
+    const qreal length=track.length(), start=port, end=length-body;
+    if(!detailed || end-start<18) add(track.part(std::min(start,length/2),std::max(end,length/2)),tint,1.3*user,1.3*user);
+    else {
+        const qreal ship=start+(end-start)*(.46+.16*((seed*37)%100)/100.), size=std::min(4.6*scale,(end-start)*.12);
+        // Whole multiples of one spacing let siblings share dashes along a compact spine,
+        // where a ship per topic would only pile up.
+        const qreal period=9*std::max(1.,std::ceil((end-start)/540)), clear=compact ? 0 : size*1.9;
+        for(qreal d=start+2;d<end-1.5;d+=period) {
+            const qreal stop=std::min(d+period*.55,end-1.5);
+            if(clear>0 && stop>ship-clear && d<ship+clear) continue;
+            add(track.part(d,stop),tint,1.3*user,1.3*user);
+        }
+        if(!compact) {
+            const QPointF nose=unit(track.at(ship+1)-track.at(ship-1)), middle=track.at(ship);
+            // Two swept wings and a hull meet at the nose.
+            const QPointF tip=middle+nose*size*1.3, wing=perpendicular(nose)*size*.8, tail=middle-nose*size*.9;
+            add({tail+wing,tip},tint,size*.5,size*.2); add({tail-wing,tip},tint,size*.5,size*.2);
+            add({middle-nose*size*.35,tip},tint,size*1.05,size*.2);
+        }
+    }
+    for(const auto &[center,radius]:{std::pair{launch,port},std::pair{arrival,body}}) if(radius>0) {
+        disc(center,radius,background); add(circlePath(center,radius*.86),tint,1.3*user,1.3*user);
+        if(center==arrival || !detailed) disc(center,radius*.42,tint);
+    }
+    return strokes;
+}
 QVector<BranchStroke> trunkGeometry(QPointF a,QPointF b,const QString &style,
     QColor tint,QColor background,qreal width,int depth,quint32 seed,qreal detail) {
     QVector<BranchStroke> strokes;
     const qreal length=QLineF(a,b).length();
     if(!artisticBranch(style) || width<=0 || tint.alpha()==0 || length<1) return strokes;
+    if(dockedBranch(style)) {
+        // Only light spills onto the underline. Orbits and flight paths keep the theme's own line.
+        if(style=="Light beam") for(auto stroke:beamStrokes({a,b},beamOf(tint,background),std::clamp(width/1.5,.55,2.2),1,1,detail)) strokes.append(stroke);
+        return strokes;
+    }
     const Bark bark=barkOf(style,tint,background);
     const qreal thickness=limbThickness(bark,width,depth);
     const qreal phase=(seed%997)*.017;

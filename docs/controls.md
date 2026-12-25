@@ -44,7 +44,7 @@ The `ui_test` executable loads the actual application QML and drives its own win
 
 ## Themes
 
-Open Inspector → Theme. Click a preview or focus it and press Space to apply. The first four are Beach Day, Holographic, Retro and Arcade; Lab is the legacy option. Application is one undoable document action and persists through Save/Open. It keeps layout, zoom and hierarchy intact. Invalid/composing title drafts block application; pending notes are kept and save automatically. Explicit rich-text colors are preserved.
+Open Inspector → Theme. Click a preview or focus it and press Space to apply. The menu above the previews narrows the list to the Refined, Space, Omarchy or Classic collection. **Use suggested layout** also applies the layout and connection style that a theme recommends. Application is one undoable document action and persists through Save/Open. Without the suggested layout it keeps layout, zoom and hierarchy intact. Invalid/composing title drafts block application; pending notes are kept and save automatically. Explicit rich-text colors are preserved.
 
 ## Toolbar icons
 

@@ -58,9 +58,9 @@ private slots:
 
     void artisticGeometryIsStableAndThemeAware() {
         using namespace MapDrawing;
-        const QStringList styles=branchStyles(); QCOMPARE(styles.size(),7);
+        const QStringList styles=branchStyles(); QCOMPARE(styles.size(),10);
         QSet<QByteArray> rendered;
-        for(const auto &style:styles.mid(2)) {
+        for(const auto &style:styles.mid(2,5)) {
             for(bool vertical:{false,true}) for(bool reversed:{false,true}) {
                 const QPointF a(20,40),b=vertical?QPointF(140,300):QPointF(reversed?-240:300,150);
                 const auto light=branchGeometry(a,b,style,vertical,QColor("#56836c"),Qt::white,2,1,17);
@@ -101,9 +101,44 @@ private slots:
         }
         QCOMPARE(rendered.size(),5);
     }
+    void dockedConnectionsAttachBesideTopics() {
+        using namespace MapDrawing;
+        const QColor tint("#5BC0F2"), sky("#05070C");
+        // The farthest any stroke reaches past a line, measured outward along `way`.
+        auto reach=[](const QVector<BranchStroke> &strokes,QPointF way) {
+            qreal most=-1e9;
+            for(const auto &stroke:strokes) if(stroke.color.alphaF()>.6)
+                for(const auto &p:branchTriangles(stroke)) most=std::max(most,QPointF::dotProduct(p,way));
+            return most;
+        };
+        for(const auto &style:QStringList{"Light beam","Orbit","Flight path"}) {
+            QVERIFY(dockedBranch(style)); QVERIFY(artisticBranch(style));
+            for(int layout=0;layout<3;++layout) for(bool reversed:{false,true}) for(int below:{0,1,4}) {
+                const bool vertical=layout==1, compact=layout==2; if(compact && reversed) continue;
+                const QPointF a(0,0), b=vertical?QPointF(reversed?-150:150,90):compact?QPointF(44,120):QPointF(reversed?-120:120,80);
+                const auto strokes=dockedGeometry(a,b,style,vertical,compact,tint,sky,1.5,below,17);
+                QVERIFY(!strokes.isEmpty());
+                for(const auto &stroke:strokes) for(const auto &p:branchTriangles(stroke))
+                    QVERIFY(std::isfinite(p.x()) && std::isfinite(p.y()));
+                // Solid shapes stop at the topic's edge instead of running under its text.
+                const QPointF way=vertical?QPointF(0,1):QPointF(reversed?-1:1,0);
+                QVERIFY2(reach(strokes,way)<=QPointF::dotProduct(b,way)+.01,qPrintable(style));
+                QVERIFY(dockedGeometry(a,b,style,vertical,compact,tint,sky,1.5,below,17,.2).size()<strokes.size());
+            }
+            // Links with no room for a dock, and hidden links.
+            QVERIFY(!dockedGeometry({0,0},{8,200},style,false,false,tint,sky,1.5,2,1).isEmpty());
+            QVERIFY(dockedGeometry({0,0},{120,40},style,false,false,tint,sky,0,2,1).isEmpty());
+            QVERIFY(dockedGeometry({5,5},{5,5},style,false,false,tint,sky,1.5,2,1).isEmpty());
+            // Dashes stay bounded on extreme manual offsets.
+            QVERIFY(dockedGeometry({0,0},{90000,40000},style,false,false,tint,sky,1.5,2,1).size()<100);
+        }
+        QVERIFY(dockedGeometry({0,0},{120,40},"Living oak",false,false,tint,sky,1.5,2,1).isEmpty());
+        QCOMPARE(dockedGeometry({0,0},{120,40},"Orbit",false,false,tint,sky,1.5,3,1).size(),
+                 dockedGeometry({0,0},{120,40},"Orbit",false,false,tint,sky,1.5,1,1).size()+4);
+    }
     void artisticStyleRoundTripAndUndo() {
         QTemporaryDir directory;
-        for (const QString name : {"Botanical graphite", "Living oak", "Sumi branch", "Silver birch", "Elven filigree"}) {
+        for (const QString name : {"Botanical graphite", "Living oak", "Sumi branch", "Silver birch", "Elven filigree", "Light beam", "Orbit", "Flight path"}) {
             Engine engine; engine.loadFixture(8); engine.setManual(true);
             const auto rect=engine.nodes()[2].rect;
             engine.setBranchStyle(name);

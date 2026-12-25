@@ -117,7 +117,7 @@ ColumnLayout {
         choices: [{label:"Solid",value:1},{label:"Dashed",value:2},{label:"Dotted",value:3}] }
     Label {
         visible: panel.artisticBranches; Layout.fillWidth: true; wrapMode: Text.WordWrap
-        text: "Artistic branches use continuous strokes."
+        text: "This connection style draws its own strokes."
         color: (ShellTheme.colors["#94a9b7"] || "#94a9b7"); font.pixelSize: 11
     }
     CheckBox {

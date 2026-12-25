@@ -172,7 +172,10 @@ void uploadVertices(QSGGeometryNode *node, const QVector<Vertex> &vertices) {
     geometry->allocate(vertices.size());
     auto *out = geometry->vertexDataAsColoredPoint2D();
     for (int i = 0; i < vertices.size(); ++i) {
-        const auto &v = vertices[i]; out[i].set(v.x, v.y, v.r, v.g, v.b, v.a);
+        // The scene graph blends premultiplied colors; without this, faint layers burn to white.
+        const auto &v = vertices[i];
+        const auto scaled = [&v](uchar c) { return uchar((c * v.a + 127) / 255); };
+        out[i].set(v.x, v.y, scaled(v.r), scaled(v.g), scaled(v.b), v.a);
     }
     node->markDirty(QSGNode::DirtyGeometry);
 }
@@ -484,7 +487,7 @@ void MindCanvas::refresh() {
     bool vertical = m_engine->layout() == "Vertical";
     bool compact = m_engine->layout() == "Compact";
     const QString branchStyle = m_engine->branchStyle();
-    const bool artistic = artisticBranch(branchStyle);
+    const bool artistic = artisticBranch(branchStyle), docked = dockedBranch(branchStyle);
     const qreal dpr = window() ? window()->effectiveDevicePixelRatio() : 1.;
     qsizetype labelBytes = 0;
     constexpr qsizetype LabelBudget = 64 * 1024 * 1024;
@@ -518,7 +521,8 @@ void MindCanvas::refresh() {
                 if (!compact && m_appearances.value(n.parent).shape == NodeShape::Underline)
                     a.setY(parent.bottom());
             }
-            if(artistic) {
+            // Docks sit beside the node, so their ends stay on its edge.
+            if(artistic && !docked) {
                 if(m_appearances.value(n.parent).shape==NodeShape::Underline)
                     a=seatOnTrunk(a,parent,vertical);
                 if(appearance.shape==NodeShape::Underline)
@@ -535,10 +539,12 @@ void MindCanvas::refresh() {
                        cached.tint!=appearance.branch || cached.background!=m_canvasColor ||
                        cached.width!=appearance.branchWidth || cached.depth!=parentReach ||
                        cached.endReach!=childReach ||
-                       cached.vertical!=(vertical || compact) || cached.detailed!=detailed) {
+                       cached.vertical!=(vertical || compact) || cached.detailed!=detailed || cached.compact!=compact) {
                         cached={a,b,branchStyle,appearance.branch,m_canvasColor,
-                            appearance.branchWidth,parentReach,childReach,vertical || compact,detailed,
-                            branchGeometry(a,b,branchStyle,vertical || compact,
+                            appearance.branchWidth,parentReach,childReach,vertical || compact,detailed,compact,
+                            docked ? dockedGeometry(a,b,branchStyle,vertical,compact,
+                                appearance.branch,m_canvasColor,appearance.branchWidth,childReach,quint32(id),m_zoom)
+                            : branchGeometry(a,b,branchStyle,vertical || compact,
                                 appearance.branch,m_canvasColor,appearance.branchWidth,parentReach,quint32(id),m_zoom,childReach)};
                         cached.key = m_nextGeometryKey++;
                         for (const auto &stroke : cached.geometry) cached.bytes += stroke.path.size() * sizeof(QPointF) + sizeof(BranchStroke);
@@ -565,7 +571,7 @@ void MindCanvas::refresh() {
                 cached.tint != appearance.branch || cached.background != m_canvasColor ||
                 cached.width != appearance.branchWidth || cached.depth != reach || cached.detailed != detailed) {
                 cached = {a, b, branchStyle, appearance.branch, m_canvasColor,
-                    appearance.branchWidth, reach, 0, false, detailed,
+                    appearance.branchWidth, reach, 0, false, detailed, false,
                     trunkGeometry(a, b, branchStyle, appearance.branch, m_canvasColor,
                         appearance.branchWidth, reach, quint32(id), m_zoom)};
                 cached.key = m_nextGeometryKey++;

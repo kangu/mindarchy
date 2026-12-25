@@ -36,9 +36,9 @@ const QVector<MapTheme> &allThemes() {
         {"porcelain", "Porcelain", "#F7F8FA",
          {"#52759A", "#4C807B", "#86709D", "#997848", "#AA6865", "#638066"},
          "Cool white · slate ink", "#273444", "#293E55", "#FFFFFF"},
-        {"omarchy", "Omarchy", "#1A1B26",
+        {"omarchy", "Omarchy · Tokyo Night", "#1A1B26",
          {"#9ECE6A", "#7AA2F7", "#BB9AF7", "#E0AF68", "#F7768E", "#0DB9D7"},
-         "Terminal night · precise mono", "#C0CAF5", "#9ECE6A", "#1A1B26", true},
+         "Terminal night · precise mono", "#C0CAF5", "#9ECE6A", "#1A1B26", true, "Omarchy"},
         {"sky", "Sky", "#F2F7FB",
          {"#467CA6", "#4A8789", "#797AAD", "#9A7950", "#A96F83", "#628269"},
          "Air blue · deep navy", "#263C50", "#D6E7F3", "#233E57"},
@@ -54,6 +54,93 @@ const QVector<MapTheme> &allThemes() {
         {"graphite", "Graphite", "#20242B",
          {"#9AB7D8", "#93BFB7", "#B7A6CC", "#C8B18D", "#D0A2A0", "#A8BCA0"},
          "Charcoal · soft silver", "#E6E9EF", "#CFD9E6", "#26313E", true},
+        // Space: the website's Lightspeed scene, then four worlds in the same light.
+        {"lightspeed", "Lightspeed", "#05070C",
+         {"#FFB43C", "#38CDB6", "#FF6F52", "#5BC0F2", "#B79CF0", "#D9C7A4"},
+         "Open space · console amber", "#E6E8EA", "#FFB43C", "#07090D", true, "Space"},
+        {"red-giant", "Red Giant", "#140A0A",
+         {"#FF8A4C", "#F2C14E", "#F07A8C", "#D9A184", "#6FC2B4", "#B9A3E3"},
+         "Ember dark · old starlight", "#F6E7DC", "#F9653F", "#1A0906", true, "Space"},
+        {"nebula", "Nebula", "#120D26",
+         {"#E58BD0", "#8FA6FF", "#66CFE0", "#F5B57A", "#B58CF5", "#8FD6A8"},
+         "Violet dust · orchid glow", "#EDE8FA", "#D9C8FF", "#23124A", true, "Space"},
+        {"aurora", "Aurora", "#04141A",
+         {"#5FE0A6", "#5CC8E8", "#C9E06A", "#C79BF2", "#F29BB8", "#E3C27C"},
+         "Polar night · green fire", "#DDF1EE", "#8FF0C4", "#04261D", true, "Space"},
+        {"moonbase", "Moonbase", "#EDEFF3",
+         {"#B4540F", "#0F7670", "#C03A2F", "#2768A8", "#6A4FA8", "#6E6A1F"},
+         "Bright regolith · signal orange", "#1E2635", "#222B3C", "#FFC76B", false, "Space"},
+        // Omarchy's own themes. Colors come from each theme's colors.toml; a few are nudged
+        // toward black or white so every branch stays clear on the canvas.
+        {"catppuccin", "Catppuccin", "#1E1E2E",
+         {"#89B4FA", "#A6E3A1", "#F38BA8", "#F9E2AF", "#F5C2E7", "#CBA6F7"},
+         "Mocha base · pastel blue", "#CDD6F4", "#89B4FA", "#1E1E2E", true, "Omarchy"},
+        {"catppuccin-latte", "Catppuccin Latte", "#EFF1F5",
+         {"#1E66F5", "#3F9D2A", "#D20F39", "#C07A19", "#C965AF", "#179299"},
+         "Pale latte · clear blue", "#4C4F69", "#1E66F5", "#FFFFFF", false, "Omarchy"},
+        {"ethereal", "Ethereal", "#060B1E",
+         {"#7D82D9", "#92A593", "#ED5B5A", "#E9BB4F", "#C89DC1", "#EB8B54"},
+         "Deep navy · peach ink", "#FFCEAD", "#7D82D9", "#060B1E", true, "Omarchy"},
+        {"everforest", "Everforest", "#2D353B",
+         {"#7FBBB3", "#E67E80", "#DBBC7F", "#D699B6", "#A7C080", "#E09D7F"},
+         "Soft forest · muted sage", "#D3C6AA", "#7FBBB3", "#2D353B", true, "Omarchy"},
+        {"flexoki-light", "Flexoki Light", "#FFFCF0",
+         {"#205EA6", "#849738", "#D14D41", "#CE5D97", "#379F95", "#D0772B"},
+         "Warm paper · ink blue", "#100F0F", "#205EA6", "#FFFCF0", false, "Omarchy"},
+        {"gruvbox", "Gruvbox", "#282828",
+         {"#7DAEA3", "#EA6962", "#D8A657", "#D3869B", "#A9B665", "#E1875C"},
+         "Retro charcoal · faded teal", "#D4BE98", "#7DAEA3", "#282828", true, "Omarchy"},
+        {"hackerman", "Hackerman", "#0B0C16",
+         {"#82FB9C", "#86A7DF", "#7CF8F7", "#4FE88F", "#50F872", "#C4D2ED"},
+         "Black terminal · mint green", "#DDF7FF", "#82FB9C", "#0B0C16", true, "Omarchy"},
+        {"kanagawa", "Kanagawa", "#1F1F28",
+         {"#DCD7BA", "#76946A", "#C34043", "#C0A36E", "#957FB8", "#C17158"},
+         "Sumi ink · parchment", "#DCD7BA", "#DCD7BA", "#1F1F28", true, "Omarchy"},
+        {"last-horizon", "Last Horizon", "#0C0B0C",
+         {"#B59790", "#6B5E73", "#C4D8E2", "#87A9B0", "#FAFCFB", "#A5A0B6"},
+         "Near black · dusty rose", "#FAFCFB", "#B59790", "#0C0B0C", true, "Omarchy"},
+        {"lumon", "Lumon", "#16242D",
+         {"#8BC9EB", "#5E95BC", "#B4E4F6", "#5E7083", "#F2FCFF", "#73A6CB"},
+         "Cold navy · office blue", "#D6E2EE", "#8BC9EB", "#16242D", true, "Omarchy"},
+        {"lupine", "Lupine", "#FAFAFA",
+         {"#3264EB", "#4A2FD0", "#C900C4", "#8A4AD7", "#F42FF6", "#9980D7"},
+         "Bright white · electric blue", "#212121", "#3264EB", "#FAFAFA", false, "Omarchy"},
+        {"matte-black", "Matte Black", "#121212",
+         {"#E68E0D", "#FFC107", "#D35F5F", "#BC2525", "#BEBEBE", "#EAEAEA"},
+         "Matte black · amber", "#BEBEBE", "#E68E0D", "#121212", true, "Omarchy"},
+        {"miasma", "Miasma", "#222222",
+         {"#78824B", "#C9A554", "#B36D43", "#7A6B59", "#C2C2B0", "#8A8A7E"},
+         "Dark earth · moss", "#C2C2B0", "#78824B", "#000000", true, "Omarchy"},
+        {"nord", "Nord", "#2E3440",
+         {"#81A1C1", "#A3BE8C", "#BF616A", "#D5967A", "#EBCB8B", "#B48EAD"},
+         "Polar slate · frost blue", "#D8DEE9", "#81A1C1", "#2E3440", true, "Omarchy"},
+        {"osaka-jade", "Osaka Jade", "#111C18",
+         {"#509475", "#FF5345", "#D2689C", "#2DD5B7", "#DB9F9C", "#E5C736"},
+         "Dark jade · neon rain", "#C1C497", "#509475", "#111C18", true, "Omarchy"},
+        {"retro-82", "Retro 82", "#05182E",
+         {"#FAA968", "#028391", "#F85525", "#8CBFB8", "#E97B3C", "#F6DCAC"},
+         "Midnight blue · sunset orange", "#F6DCAC", "#FAA968", "#05182E", true, "Omarchy"},
+        {"ristretto", "Ristretto", "#2C2525",
+         {"#F38D70", "#ADDA78", "#A8A9EB", "#F9CC6C", "#85DACC", "#FD6883"},
+         "Dark roast · coral", "#E6D9DB", "#F38D70", "#2C2525", true, "Omarchy"},
+        {"rose-pine", "Rose Pine", "#FAF4ED",
+         {"#56949F", "#286983", "#B4637A", "#BB7E2A", "#907AA9", "#6E6A86"},
+         "Dawn paper · soft teal", "#575279", "#56949F", "#000000", false, "Omarchy"},
+        {"solitude", "Solitude", "#101315",
+         {"#798186", "#9FA5A9", "#D9DBDC", "#5D6366", "#DE6145", "#C9C2B4"},
+         "Quiet graphite · steel", "#CACCCC", "#798186", "#101315", true, "Omarchy"},
+        {"vantablack", "Vantablack", "#000000",
+         {"#8D8D8D", "#B6B6B6", "#CECECE", "#FFFFFF", "#7A7A7A", "#A4A4A4"},
+         "Pure black · greys", "#FFFFFF", "#8D8D8D", "#000000", true, "Omarchy"},
+        {"white", "White", "#FFFFFF",
+         {"#6E6E6E", "#3A3A3A", "#1A1A1A", "#2A2A2A", "#4A4A4A", "#000000"},
+         "Pure white · greys", "#000000", "#6E6E6E", "#FFFFFF", false, "Omarchy"},
+        {"jade-horse", "Jade Horse", "#142620",
+         {"#8BCBB1", "#D88D91", "#B7A1C8", "#C5CC91", "#D2AB8D", "#96B7D0"},
+         "Deep green · pale jade", "#DFEDE5", "#8BCBB1", "#142620", true, "Omarchy"},
+        {"starship", "Starship", "#1C1C1E",
+         {"#FF9F0A", "#FF5F4A", "#FF8FA3", "#A6DCEF", "#8FB8DE", "#FFC27A"},
+         "Launch black · bright orange", "#F5F5F7", "#FF9F0A", "#1C1C1E", true, "Omarchy"},
         // Match the website's appearance examples, including its dark-mode accents.
         {"paper", "Paper", "#fbfaf6", {"#3e6b50", "#9c492d", "#375d80"}},
         {"forest", "Forest", "#203b32", {"#cbe2b5", "#f5b399", "#b7d8fb"}},
@@ -97,7 +184,8 @@ QString fontFamily(const QString &themeId) {
         {"holographic","spacegrotesk"},{"retro","archivo"},{"arcade","spacemono"},
         {"lab","ibmplexmono"},{"canopy","literata"},{"atlas","publicsans"},
         {"studio","sourceserif4"},{"nocturne","plusjakartasans"},{"paper","newsreader"},
-        {"forest","lato"},{"midnight","outfit"}};
+        {"forest","lato"},{"midnight","outfit"},{"lightspeed","barlow"},{"red-giant","redhattext"},
+        {"nebula","sora"},{"aurora","exo2"},{"moonbase","titilliumweb"}};
     static const QHash<QString,QString> families=[] {
         initializeThemeFonts(); QHash<QString,QString> loaded;
         const QDir root(":/assets/fonts");
@@ -111,7 +199,9 @@ QString fontFamily(const QString &themeId) {
         }
         return loaded;
     }();
-    return families.value(directories.value(themeId,"inter"),QStringLiteral("Helvetica Neue"));
+    // Omarchy sets every theme in the same mono, so its whole family shares one here too.
+    const QString fallback=get(themeId).collection=="Omarchy" ? "jetbrainsmono" : "inter";
+    return families.value(directories.value(themeId,fallback),QStringLiteral("Helvetica Neue"));
 }
 
 qreal contrastRatio(QColor a,QColor b) {
@@ -143,7 +233,16 @@ QVariantMap layoutRecipe(const QString &id) {
     if(id=="atlas") return {{"layout","Vertical"},{"spacing","Wide"},{"branchStyle","Angular"},{"name","Hierarchy"},{"purpose","Show teams, systems and dependencies"}};
     if(id=="studio") return {{"layout","Compact"},{"spacing","Standard"},{"branchStyle","Angular"},{"name","Reading outline"},{"purpose","Scan notes and plans in order"}};
     if(id=="nocturne") return {{"layout","Horizontal"},{"spacing","Standard"},{"branchStyle","Rounded"},{"name","Focused planning"},{"purpose","Plan with clear branches on a dark canvas"}};
+    // Each space theme brings the connection that suits it. The five otherwise share one direction.
+    if(id=="lightspeed") return {{"layout","Horizontal"},{"spacing","Wide"},{"branchStyle","Light beam"},{"name","Light beams"},{"purpose","Follow every thought from its source"}};
+    if(id=="red-giant") return {{"layout","Horizontal"},{"spacing","Wide"},{"branchStyle","Orbit"},{"name","Old system"},{"purpose","See which topics hold more beneath them"}};
+    if(id=="nebula") return {{"layout","Horizontal"},{"spacing","Wide"},{"branchStyle","Orbit"},{"name","Drifting worlds"},{"purpose","Explore ideas with breathing room"}};
+    if(id=="aurora") return {{"layout","Horizontal"},{"spacing","Wide"},{"branchStyle","Light beam"},{"name","Polar lights"},{"purpose","Trace a few strong lines of thought"}};
+    if(id=="moonbase") return {{"layout","Horizontal"},{"spacing","Wide"},{"branchStyle","Flight path"},{"name","Flight plan"},{"purpose","Plan the route from one step to the next"}};
     return {};
+}
+static QString collectionOf(const MapTheme &theme) {
+    return !theme.collection.isEmpty() ? theme.collection : theme.ink.isValid() ? QStringLiteral("Refined") : QStringLiteral("Classic");
 }
 QVariantList catalog(QString defaultTheme) {
     QVariantList result;
@@ -161,7 +260,7 @@ QVariantList catalog(QString defaultTheme) {
             previewLeaves.append(previewStyle(appearance(theme.id,2,i)));
         }
         result.append(QVariantMap{{"id", theme.id},
-                                  {"name", theme.name}, {"description",theme.description}, {"fontFamily",fontFamily(theme.id)}, {"refined",theme.ink.isValid()}, {"isDefault",theme.id==defaultTheme},
+                                  {"name", theme.name}, {"description",theme.description}, {"fontFamily",fontFamily(theme.id)}, {"refined",theme.ink.isValid()}, {"collection",collectionOf(theme)}, {"isDefault",theme.id==defaultTheme},
                                   {"canvas", theme.canvas},
                                   {"palette", palette}, {"recipe",layoutRecipe(theme.id)},
                                   {"previewRoot",previewStyle(appearance(theme.id,0,0))},
@@ -188,11 +287,27 @@ static NodeAppearance baseAppearance(const QString &themeId, int depth, int bran
                                 foreground.greenF()*amount+background.greenF()*(1-amount),
                                 foreground.blueF()*amount+background.blueF()*(1-amount));
     };
-    if(themeId=="omarchy") {
+    if(theme.collection=="Omarchy") {
         if(depth==0) return {theme.rootFill,theme.rootFill,theme.rootText,color,NodeShape::Rounded,0,8,
                             Qt::SolidLine,Qt::SolidLine,1.5};
         if(depth==1) return {tint(color,theme.canvas,.10),color,theme.ink,color,
                             NodeShape::Rounded,1.5,5,Qt::SolidLine,Qt::SolidLine,1.5};
+        return {transparent(),color,theme.ink,color,NodeShape::Underline,1.5,0,
+                Qt::SolidLine,Qt::SolidLine,1.5};
+    }
+    struct Hull { QString id; NodeShape root; qreal rootRadius; NodeShape topic; qreal topicRadius, tint; };
+    static const QVector<Hull> hulls{
+        {"lightspeed",NodeShape::Pill,24,NodeShape::Rounded,5,.14},
+        {"red-giant",NodeShape::Pill,24,NodeShape::Pill,24,.15},
+        {"nebula",NodeShape::Rounded,18,NodeShape::Rounded,14,.16},
+        {"aurora",NodeShape::Pill,24,NodeShape::Rounded,11,.13},
+        {"moonbase",NodeShape::Octagon,0,NodeShape::Octagon,0,.09},
+    };
+    for(const auto &hull:hulls) if(hull.id==themeId) {
+        if(depth==0) return {theme.rootFill,theme.rootFill,theme.rootText,color,hull.root,0,hull.rootRadius,
+                            Qt::SolidLine,Qt::SolidLine,1.5};
+        if(depth==1) return {tint(color,theme.canvas,hull.tint),color,theme.ink,color,hull.topic,1.5,hull.topicRadius,
+                            Qt::SolidLine,Qt::SolidLine,1.5};
         return {transparent(),color,theme.ink,color,NodeShape::Underline,1.5,0,
                 Qt::SolidLine,Qt::SolidLine,1.5};
     }
@@ -272,6 +387,34 @@ TaskAppearance taskAppearance(const QString &themeId,QColor background) {
         {"blush","#A34F73","#E8AEC8",3,2.7,2.3,.18},
         {"omarchy","#426924","#9ECE6A",1.5,2.8,2.5,.22},
         {"graphite","#4F7094","#A7C7EC",2.5,2.9,2.6,.24},
+        {"lightspeed","#14533F","#4FE3B0",1.5,2.8,2.5,.24},
+        {"red-giant","#4A0F0A","#FFD27A",3,2.8,2.5,.24},
+        {"nebula","#5B2A8C","#9BE8D8",3,2.7,2.4,.24},
+        {"aurora","#0A5A40","#B6F26B",2.5,2.8,2.5,.24},
+        {"moonbase","#0B6B52","#7FE0B8",1.5,2.8,2.5,.20},
+        {"catppuccin","#425B40","#A6E3A1",1.5,2.8,2.5,.22},
+        {"catppuccin-latte","#368624","#C2E1BB",1.5,2.8,2.5,.22},
+        {"ethereal","#323832","#92A593",1.5,2.8,2.5,.22},
+        {"everforest","#4D583B","#A7C080",1.5,2.8,2.5,.22},
+        {"flexoki-light","#748431","#B7C288",1.5,2.8,2.5,.22},
+        {"gruvbox","#4A502C","#A9B665",1.5,2.8,2.5,.22},
+        {"hackerman","#2E8753","#4FE88F",1.5,2.8,2.5,.22},
+        {"kanagawa","#5E7655","#76946A",1.5,2.8,2.5,.22},
+        {"last-horizon","#3B4A4D","#87A9B0",1.5,2.8,2.5,.22},
+        {"lumon","#406580","#5E95BC",1.5,2.8,2.5,.22},
+        {"lupine","#4A2FD0","#D7D1F5",1.5,2.8,2.5,.22},
+        {"matte-black","#5C4503","#FFC107",1.5,2.8,2.5,.22},
+        {"miasma","#202E20","#658C65",1.5,2.8,2.5,.22},
+        {"nord","#3E4835","#A3BE8C",1.5,2.8,2.5,.22},
+        {"osaka-jade","#1E3926","#549E6A",1.5,2.8,2.5,.22},
+        {"retro-82","#026671","#078593",1.5,2.8,2.5,.22},
+        {"ristretto","#42532E","#ADDA78",1.5,2.8,2.5,.22},
+        {"rose-pine","#163B49","#286983",1.5,2.8,2.5,.22},
+        {"solitude","#2D2E2F","#9FA5A9",1.5,2.8,2.5,.22},
+        {"vantablack","#3A3A3A","#B6B6B6",1.5,2.8,2.5,.22},
+        {"white","#3A3A3A","#D4D4D4",1.5,2.8,2.5,.22},
+        {"jade-horse","#456558","#8BCBB1",1.5,2.8,2.5,.22},
+        {"starship","#7A4C05","#FF9F0A",1.5,2.8,2.5,.22},
     };
     TaskAppearance style;
     QColor light("#087F5B"),dark("#82E2B7");

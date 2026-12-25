@@ -12,6 +12,8 @@ Choose **Inspector → Map → Connections** to select a style. The choice appli
 | Silver birch | Ivory stems, subtle highlights and contrasting bark marks. |
 | Elven filigree | Very fine sage/silver branches, outlined leaves and curling tendrils. |
 
+Three further styles, Light beam, Orbit and Flight path, are described in [space and Omarchy themes](space-and-omarchy-themes.md).
+
 Artistic styles are procedural vector interpretations of the design samples, not embedded image textures. They follow horizontal, vertical, compact and manually positioned branches. Node positions, text, shapes, task controls and cross-links retain their existing behavior. Node underlines retain the theme’s normal line treatment.
 
 Each artistic style automatically uses its light or dark palette according to the actual map canvas color. For example, compare Sage with Graphite. This is independent of the application shell or operating system appearance. Existing branch tint and width contribute to the result; width zero still hides the connection. Artistic strokes are continuous organic shapes; node-level dash/dot settings continue to apply to legacy connections and node underlines rather than cutting up the artistic silhouette.

@@ -50,7 +50,17 @@ Button {
                         else { c.lineTo((x1+x2)/2,y1); c.lineTo((x1+x2)/2,y2) }
                         c.lineTo(x2,y2)
                     } else c.bezierCurveTo((x1+x2)/2,y1,(x1+x2)/2,y2,x2,y2)
-                    c.stroke()
+                    var link=t.recipe.branchStyle
+                    if(link==="Light beam") { c.save(); c.globalAlpha=.28; c.lineWidth=5; c.stroke(); c.restore() }
+                    if(link==="Flight path") c.setLineDash([3,2.5])
+                    c.stroke(); c.setLineDash([])
+                    if(link==="Light beam" || link==="Orbit" || link==="Flight path") {
+                        // The body each connection arrives at, sitting just beside its topic.
+                        c.fillStyle=link==="Flight path" ? t.canvas : color
+                        c.beginPath(); c.arc(x2-4,y2,2.6,0,Math.PI*2); c.fill()
+                        if(link==="Flight path") c.stroke()
+                        if(link==="Orbit") { c.lineWidth=.7; c.beginPath(); c.arc(x2-4,y2,4.6,0,Math.PI*2); c.stroke() }
+                    }
                 }
                 if(layout==="Vertical") {
                     drawNode(w/2-22,6,44,18,t.previewRoot,"Ideas")

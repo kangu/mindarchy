@@ -59,4 +59,22 @@
   <file>assets/fonts/jetbrainsmono/JetBrainsMono[wght].ttf</file>
   <file>assets/fonts/jetbrainsmono/JetBrainsMono-Italic[wght].ttf</file>
   <file>assets/fonts/jetbrainsmono/OFL.txt</file>
+  <file>assets/fonts/barlow/Barlow-Bold.ttf</file>
+  <file>assets/fonts/barlow/Barlow-BoldItalic.ttf</file>
+  <file>assets/fonts/barlow/Barlow-Italic.ttf</file>
+  <file>assets/fonts/barlow/Barlow-Regular.ttf</file>
+  <file>assets/fonts/barlow/OFL.txt</file>
+  <file>assets/fonts/titilliumweb/OFL.txt</file>
+  <file>assets/fonts/titilliumweb/TitilliumWeb-Bold.ttf</file>
+  <file>assets/fonts/titilliumweb/TitilliumWeb-BoldItalic.ttf</file>
+  <file>assets/fonts/titilliumweb/TitilliumWeb-Italic.ttf</file>
+  <file>assets/fonts/titilliumweb/TitilliumWeb-Regular.ttf</file>
+  <file>assets/fonts/sora/OFL.txt</file>
+  <file>assets/fonts/sora/Sora[wght].ttf</file>
+  <file>assets/fonts/exo2/Exo2-Italic[wght].ttf</file>
+  <file>assets/fonts/exo2/Exo2[wght].ttf</file>
+  <file>assets/fonts/exo2/OFL.txt</file>
+  <file>assets/fonts/redhattext/OFL.txt</file>
+  <file>assets/fonts/redhattext/RedHatText-Italic[wght].ttf</file>
+  <file>assets/fonts/redhattext/RedHatText[wght].ttf</file>
 </qresource></RCC>

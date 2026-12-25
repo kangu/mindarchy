@@ -354,6 +354,108 @@
           "sha256": "b2fe5e8987594e9ffd1d2ca52a2f5d73eb8335243893c5d6254b5ad69269591d"
         }
       ]
+    },
+    {
+      "familyDirectory": "barlow",
+      "source": "https://github.com/google/fonts/tree/8e44913e4ff26fc997e6856c1ec40ff4791c98c5/ofl/barlow",
+      "files": [
+        {
+          "file": "barlow/Barlow-Bold.ttf",
+          "sha256": "84e6a4d61e7c3e21f3c50ea6a4f7e5303a3467864c038be6ea3759bab8d547f9"
+        },
+        {
+          "file": "barlow/Barlow-BoldItalic.ttf",
+          "sha256": "079dcee4a53544177f3b16354b27b40b521e22861a40084ab4d052f0289ed9e8"
+        },
+        {
+          "file": "barlow/Barlow-Italic.ttf",
+          "sha256": "70cf45c354af39e55082fd506e748cc6a0a1812949875f99ded3f76bf691e4ca"
+        },
+        {
+          "file": "barlow/Barlow-Regular.ttf",
+          "sha256": "95aa02c7c43096e0dd44d787ba6216864a67157e402adab59b35572e0c1577ea"
+        },
+        {
+          "file": "barlow/OFL.txt",
+          "sha256": "186d750eb496a4c17a76385f82be6aea2ac1cf2de074a811d63786cf374ea73f"
+        }
+      ]
+    },
+    {
+      "familyDirectory": "titilliumweb",
+      "source": "https://github.com/google/fonts/tree/8e44913e4ff26fc997e6856c1ec40ff4791c98c5/ofl/titilliumweb",
+      "files": [
+        {
+          "file": "titilliumweb/OFL.txt",
+          "sha256": "c0562e066174197902a4a10606673d189f067970ef89c6013943b9cf182aadbc"
+        },
+        {
+          "file": "titilliumweb/TitilliumWeb-Bold.ttf",
+          "sha256": "e2e8e1812041e2c5868f1d03ac24994312052c5381cca2e80748f08cb7e13093"
+        },
+        {
+          "file": "titilliumweb/TitilliumWeb-BoldItalic.ttf",
+          "sha256": "744068ee0f1623c61567b0981d51c49edba012d74c5ba73076847c0143284a25"
+        },
+        {
+          "file": "titilliumweb/TitilliumWeb-Italic.ttf",
+          "sha256": "4f08e681c1b38f825125a1a5a9c8a38d0eb94eea51b04cdb2a17cbec47f90833"
+        },
+        {
+          "file": "titilliumweb/TitilliumWeb-Regular.ttf",
+          "sha256": "7b6b4452c65cc8b8522e92e7d4d4c2e6d7675341ceafd041bb6bd30297517ea5"
+        }
+      ]
+    },
+    {
+      "familyDirectory": "sora",
+      "source": "https://github.com/google/fonts/tree/8e44913e4ff26fc997e6856c1ec40ff4791c98c5/ofl/sora",
+      "files": [
+        {
+          "file": "sora/OFL.txt",
+          "sha256": "ba0b9729c9428ba79a0459ab8ec575791b51509dbec213e383d0316d37fec299"
+        },
+        {
+          "file": "sora/Sora[wght].ttf",
+          "sha256": "84ff7096ae3ec6c8be47d906d1a0ba4de7f2ce78c615275c77301964a316e16c"
+        }
+      ]
+    },
+    {
+      "familyDirectory": "exo2",
+      "source": "https://github.com/google/fonts/tree/8e44913e4ff26fc997e6856c1ec40ff4791c98c5/ofl/exo2",
+      "files": [
+        {
+          "file": "exo2/Exo2-Italic[wght].ttf",
+          "sha256": "bad568cea9ed23d6ae4aea41ad3f7747752952aabdd85d7f01474af392a21b32"
+        },
+        {
+          "file": "exo2/Exo2[wght].ttf",
+          "sha256": "205a448676a2586f9c57c25f3d5c58ca8db7e6cf5edf7506783a010c6fe2bfb5"
+        },
+        {
+          "file": "exo2/OFL.txt",
+          "sha256": "7f95a8eeecc6904ffc81cd10cc8ebc7fcee72a67922924bf45f02dff03b88127"
+        }
+      ]
+    },
+    {
+      "familyDirectory": "redhattext",
+      "source": "https://github.com/google/fonts/tree/8e44913e4ff26fc997e6856c1ec40ff4791c98c5/ofl/redhattext",
+      "files": [
+        {
+          "file": "redhattext/OFL.txt",
+          "sha256": "435fbfb7e66988b2a06686a4cb966faec733f35d8fe100a1601573c27f3e0bb8"
+        },
+        {
+          "file": "redhattext/RedHatText-Italic[wght].ttf",
+          "sha256": "e7c263cf563dbd9fea7567839e22f3e34ed21234bd0a9b057402f921d1b1fa7e"
+        },
+        {
+          "file": "redhattext/RedHatText[wght].ttf",
+          "sha256": "52343c51f688537b72967b78a7883ac29d96d698e0f0707bb11bac1987e0855d"
+        }
+      ]
     }
   ]
 }

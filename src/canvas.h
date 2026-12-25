@@ -191,7 +191,7 @@ class MindCanvas : public QQuickItem {
         QColor tint,background;
         qreal width=0;
         int depth=0, endReach=0;
-        bool vertical=false,detailed=false;
+        bool vertical=false,detailed=false,compact=false;
         QVector<MapDrawing::BranchStroke> geometry;
         quint64 key = 0, lastUsed = 0;
         qsizetype bytes = 0;

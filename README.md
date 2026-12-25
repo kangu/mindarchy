@@ -42,7 +42,7 @@ Run `mindarchy --version` to verify the installation. Open **Mindarchy** from th
 - **Turn plans into action.** Add tasks with branch progress, notes, and calendar nodes. Start with weekly task lists or meeting templates containing notes, decisions, and actions.
 - **Connect the context.** Link related branches, embed images, and attach references to websites and local files.
 - **Find your thread.** Search titles, notes, and calendar entries. Focus on a branch while keeping its place in the larger map.
-- **Make the map yours.** Apply themes with bundled fonts, customize node shapes and colors, and adjust text and connector styles. Choose from five [artistic branch styles](docs/artistic-branch-styles.md), with palettes that adapt to light and dark canvases.
+- **Make the map yours.** Apply themes with bundled fonts, customize node shapes and colors, and adjust text and connector styles. Choose from five [artistic branch styles](docs/artistic-branch-styles.md), with palettes that adapt to light and dark canvases, or from three [space connections](docs/space-and-omarchy-themes.md) that dock beside each topic.
 - **Keep your work together.** Open documents in tabs or separate windows, copy entire branches between maps, and paste indented text or Markdown lists as a hierarchy.
 - **Keep your files.** Save readable `.omm` documents, reopen them across platforms, and export PNG images.
 
@@ -60,7 +60,7 @@ Windows ARM64 currently uses the x64 build through emulation. Native ARM64 Windo
 
 ## Get started
 
-After installing Mindarchy, create a blank map or open the [welcome map](examples/Welcome.omm). The [sample collection](examples/refined-themes) includes maps in several themes.
+After installing Mindarchy, create a blank map or open the [welcome map](examples/Welcome.omm). The [sample collection](examples/refined-themes) includes maps in several themes, and [space themes](examples/space-themes) shows the five space themes with their connections.
 
 1. Name the central idea.
 2. Press **Tab** to add a child or **Enter** to add a sibling.
