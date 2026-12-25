@@ -16,16 +16,16 @@ Mindarchy is under active development. Platform builds and individual features c
 
 ## Install the Omarchy binary
 
-If you already have Mindarchy 0.1.13, open a map and choose **Help → Check for Updates… → Download and Install** from the application menu.
+If you already have Mindarchy 0.1.13 or 0.1.14, open a map and choose **Help → Check for Updates… → Download and Install** from the application menu.
 
-On x86_64 or ARM64 (aarch64) Omarchy with Qt 6.12 or newer available from your system repositories, run this in Bash to install Mindarchy 0.1.14. It downloads the package for your machine, checks its SHA-256, and lets pacman install the application and its runtime dependencies.
+On x86_64 or ARM64 (aarch64) Omarchy with Qt 6.12 or newer available from your system repositories, run this in Bash to install Mindarchy 0.1.15. It downloads the package for your machine, checks its SHA-256, and lets pacman install the application and its runtime dependencies.
 
 ```bash
 (
   set -eu
   cd "$(mktemp -d)"
-  package="mindarchy-0.1.14-1-$(uname -m).pkg.tar.zst"
-  release=https://github.com/kangu/mindarchy/releases/download/v0.1.14
+  package="mindarchy-0.1.15-1-$(uname -m).pkg.tar.zst"
+  release=https://github.com/kangu/mindarchy/releases/download/v0.1.15
   curl -fLO "$release/$package"
   curl -fLO "$release/SHA256SUMS"
   sha256sum --check --ignore-missing SHA256SUMS
