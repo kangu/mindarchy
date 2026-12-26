@@ -1,6 +1,6 @@
 # Maintainer: Radu Stanciu <radu@kangu.ro>
 pkgname=mindarchy
-pkgver=0.1.15
+pkgver=0.1.16
 pkgrel=1
 pkgdesc='A desktop mind map editor'
 arch=('x86_64' 'aarch64')
@@ -9,15 +9,11 @@ license=('Apache-2.0')
 depends=('qt6-declarative' 'qt6-svg' 'qt6-wayland' 'qt6-websockets' 'libsecret')
 makedepends=('cmake' 'gcc' 'make' 'qt6-base')
 _archive="$pkgname-$pkgver.tar.gz::https://github.com/kangu/mindarchy/archive/refs/tags/v$pkgver.tar.gz"
-_archive_sha256='33e945b02ad459c1ad5936da804fd018ea95c0b08fdc430e838a5b6a175c5792'
-source=("$_archive" 'omarchy-qt6-workspace.patch')
-sha256sums=("$_archive_sha256" '2178c675e1302dcd289bac3b2ac81c39eb77ef2dd63e6b9226dd542704cef830')
+_archive_sha256='af4566c5b4431cabe4eeafc58bc737ea55e28ae46ce725fc94338ba594ba3557'
+source=("$_archive")
+sha256sums=("$_archive_sha256")
 options=('!debug')
 # Uninstallation keeps user data: maps and preferences live outside the package.
-
-prepare() {
-    patch -d "$srcdir/$pkgname-$pkgver" -Np1 -i "$srcdir/omarchy-qt6-workspace.patch"
-}
 
 build() {
     cmake -S "$srcdir/$pkgname-$pkgver" -B "$srcdir/build" \

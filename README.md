@@ -114,7 +114,9 @@ Mindarchy saves maps in its own `.omm` format. You can paste indented text and M
 
 Maps stay on your device until you share them. Choose **Share**, sign in, enter a username and pick **Can edit** or **Can view**. **Share and invite** uploads the map and creates the invitation. The other person must have signed in to the same server at least once.
 
-If the recipient is offline, Mindarchy delivers the invitation the next time they sign in or reconnect. From Welcome, choose **Review invitation**, check the sender and permission, then choose **Accept**. Invitations stay in **Shared maps** for seven days. **Copy code** is available as a fallback. See [sharing controls](docs/controls.md#sharing) for permissions, sync status and server settings.
+With Mindarchy Share 0.1.16 or later, offline recipients get the invitation when they sign in or reconnect. From Welcome, choose **Review invitation**, check the sender and permission, then choose **Accept**. Invitations stay in **Shared maps** for seven days.
+
+On an older server, choose **Copy code** and send it privately to the recipient. They can open **Shared maps → Use invitation code…**, paste the code and choose **Accept**. See [sharing controls](docs/controls.md#sharing) for permissions, sync status and server settings.
 
 ## Host your own sharing server
 

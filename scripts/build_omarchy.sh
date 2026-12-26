@@ -29,7 +29,6 @@ output="$root/artifacts/omarchy"
 mkdir -p "$output"
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
-cp "$root/packaging/omarchy-qt6-workspace.patch" "$work/"
 
 if (( release )); then
     # Build the checked-in recipe exactly as the official Omarchy repository
@@ -44,7 +43,9 @@ else
     [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'Set VERSION to major.minor.patch (e.g. VERSION=0.1.5).' >&2; exit 1; }
     stage="$work/mindarchy-$version"
     mkdir "$stage"
-    tar -C "$root" -cf - src qml assets packaging tools tests skills examples cmake CMakeLists.txt resources.qrc fonts.qrc | tar -xf - -C "$stage"
+    # The engine test checks desktop themes and connection styles against the server's allowlist.
+    tar -C "$root" -cf - src qml assets packaging tools tests skills examples cmake \
+        backend/internal/liveops/liveops.go CMakeLists.txt resources.qrc fonts.qrc | tar -xf - -C "$stage"
     tar -C "$work" -czf "$work/mindarchy-$version.tar.gz" "mindarchy-$version"
     checksum=$(cd "$work" && sha256sum "mindarchy-$version.tar.gz" | cut -d' ' -f1)
     sed -e "s/^pkgver=.*/pkgver='$version'/" \
