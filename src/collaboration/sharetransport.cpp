@@ -197,7 +197,6 @@ void ShareTransport::openAccountEventsSocket() {
 }
 
 void ShareTransport::handleAccountEventsConnected() {
-    m_accountEventsBackoffMs = 1000;
     const QJsonObject subscribe{{"type", "subscribe"}, {"deviceId", m_eventsDeviceId}};
     m_accountEventsSocket.sendTextMessage(QString::fromUtf8(QJsonDocument(subscribe).toJson(QJsonDocument::Compact)));
     m_accountEventsHeartbeatTimer.start();
@@ -205,7 +204,10 @@ void ShareTransport::handleAccountEventsConnected() {
 
 void ShareTransport::handleAccountEventsMessage(const QString &message) {
     const QJsonObject event = QJsonDocument::fromJson(message.toUtf8()).object();
-    if (event.value("type").toString() == QStringLiteral("shared_map") ||
+    if (event.value("type").toString() == QStringLiteral("ready")) {
+        m_accountEventsBackoffMs = 1000;
+        if (event.value("invitationIds").isArray()) emit accountEventReceived(event);
+    } else if (event.value("type").toString() == QStringLiteral("shared_map") ||
         event.value("type").toString() == QStringLiteral("map_invitation"))
         emit accountEventReceived(event);
     else if (event.value("type").toString() == QStringLiteral("rejected") &&

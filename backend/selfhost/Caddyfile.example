@@ -1,0 +1,4 @@
+# Change this hostname to the DNS name pointing at your server.
+share.example.com {
+	reverse_proxy 127.0.0.1:8080
+}

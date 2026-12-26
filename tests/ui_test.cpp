@@ -23,7 +23,9 @@
 #include <QTextDocument>
 #include "recentpreview.h"
 #include "viewportstate.h"
+#include "collaboration/shareclient.h"
 #include "collaboration/sharecoordinator.h"
+#include "collaboration/sharetransport.h"
 #include <QTextCursor>
 #include <QtTest>
 
@@ -103,8 +105,18 @@ public:
         signIn->forceActiveFocus(); QTest::keyClick(window,Qt::Key_Return);
         auto *shareDialog=window->findChild<QObject *>("shareDialog"); QVERIFY(shareDialog);
         QTRY_VERIFY(shareDialog->property("visible").toBool());
-        QVERIFY(QMetaObject::invokeMethod(shareDialog,"close"));
+        QVERIFY(shareDialog->property("libraryOnly").toBool());
+        auto *login = shareDialog->findChild<QQuickItem *>("shareSignInAccount");
+        QVERIFY(login);
+        QVERIFY(login->isEnabled());
+        QVERIFY(login->isVisible());
+        QTRY_VERIFY2_WITH_TIMEOUT(login->hasActiveFocus(), window->activeFocusItem()
+            ? qPrintable(window->activeFocusItem()->objectName()) : "No focus item", 2000);
+        window->setProperty("welcomeReturnDocumentId", 42);
+        QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!shareDialog->property("visible").toBool());
+        QVERIFY(window->property("welcomeVisible").toBool());
+        window->setProperty("welcomeReturnDocumentId", 0);
         QVERIFY(findVisual(home,"welcomeLocalMap0"));
         auto *preview=findVisual(home,"welcomeMapPreview0"); QVERIFY(preview);
         QTRY_VERIFY(preview->width()>200 && preview->height()>120);
@@ -271,35 +283,228 @@ public:
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!dialog->property("visible").toBool());
     }
+    void shareWithLoopbackServer() {
+        const auto address = qEnvironmentVariable("MINDARCHY_TEST_SHARE_URL");
+        if (address.isEmpty()) QSKIP("Run via the backend TestDesktopSharing harness.");
+        const QUrl server(address);
+        QVERIFY(server.scheme() == "http" && server.host() == "127.0.0.1" && server.port() > 0);
+        QVERIFY(QGuiApplication::platformName() == "offscreen");
+        Engine peer(nullptr, Engine::InitialContent::Blank);
+        ShareCoordinator viewer(&peer);
+        QVERIFY(viewer.chooseServer(address));
+        viewer.signIn("robin", "test-only");
+        QTRY_VERIFY(viewer.signedIn() && !viewer.mapsLoading());
+        QVERIFY(viewer.mapsError().isEmpty());
+
+        QVERIFY(document->setText(1, "Product roadmap"));
+        auto *dialog = window->findChild<QObject *>("shareDialog"); QVERIFY(dialog);
+        auto control = [&](const char *name) { return dialog->findChild<QQuickItem *>(name); };
+        auto click = [&](QQuickItem *button) {
+            QVERIFY(button && button->isVisible() && button->isEnabled());
+            // The sheet recenters after changing panes. Let Qt complete layout
+            // before mapping the actual button hit area to the window.
+            QTest::qWait(60);
+            QSignalSpy clicked(button, SIGNAL(clicked()));
+            QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                              button->mapToScene(QPointF(button->width()/2, button->height()/2)).toPoint());
+            QVERIFY2(!clicked.isEmpty(), qPrintable(button->objectName()));
+        };
+        click(window->findChild<QQuickItem *>("shareButton"));
+        QTRY_VERIFY(dialog->property("visible").toBool());
+        click(control("shareSettingsToggle"));
+        control("shareServerBox")->setProperty("currentIndex", 2);
+        control("shareCustomUrl")->setProperty("text", address);
+        click(control("shareConnect"));
+        QCOMPARE(shareCoordinator->serverUrl(), address);
+        auto *login = control("shareSignInAccount");
+        auto *password = control("shareSignInPassword");
+        QTRY_VERIFY(login->hasActiveFocus());
+        login->setProperty("text", "ada");
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(password->hasActiveFocus());
+        password->setProperty("text", "test-only");
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(shareCoordinator->signedIn());
+        QTRY_VERIFY(password->property("text").toString().isEmpty());
+        auto *recipient = control("shareAccount");
+        QTRY_VERIFY(recipient->hasActiveFocus());
+        recipient->setProperty("text", "robin");
+        control("shareRole")->setProperty("currentIndex", 1);
+        click(control("shareShare"));
+        QTRY_VERIFY2(!shareCoordinator->invitationCode().isEmpty(), qPrintable(dialog->property("feedback").toString()));
+        QVERIFY(shareCoordinator->automaticInvitationDelivery());
+        QVERIFY(control("shareDeliveryHint")->property("text").toString().contains("Shared maps"));
+        QTRY_COMPARE(viewer.pendingInvitations().size(), 1);
+        QTRY_COMPARE(shareCoordinator->shareStatus(), QString("Saved"));
+        const auto invitation = viewer.pendingInvitations().constFirst().toMap();
+        QCOMPARE(invitation.value("owner").toString(), "ada");
+        QCOMPARE(invitation.value("role").toString(), "viewer");
+        QCOMPARE(invitation.value("name").toString(), "Product roadmap");
+        QTRY_COMPARE(shareCoordinator->members().size(), 2);
+        QVERIFY(shareCoordinator->members().last().toMap().value("pending").toBool());
+        QQmlContext receivingContext(qml->rootContext());
+        receivingContext.setContextProperty("share", &viewer);
+        receivingContext.setContextProperty("engine", &peer);
+        QQmlComponent desktop(qml, QUrl("qrc:/qml/Main.qml"));
+        QScopedPointer<QQuickWindow> receivingWindow(qobject_cast<QQuickWindow *>(desktop.create(&receivingContext)));
+        QVERIFY2(receivingWindow, qPrintable(desktop.errorString()));
+        receivingWindow->setProperty("welcomeVisible", true);
+        QVERIFY(QTest::qWaitForWindowExposed(receivingWindow.data()));
+        auto *inbox = receivingWindow->findChild<QQuickItem *>("welcomeSharedSignIn"); QVERIFY(inbox);
+        QTRY_COMPARE(inbox->property("text").toString(), "Review invitation");
+        auto *summary = receivingWindow->findChild<QQuickItem *>("welcomeInvitationSummary"); QVERIFY(summary);
+        QTRY_VERIFY(summary->isVisible());
+        QVERIFY(summary->property("text").toString().contains("ada invited you"));
+        QVERIFY(summary->property("text").toString().contains("Product roadmap"));
+        const auto captures = qEnvironmentVariable("MINDARCHY_SHARE_SCREENSHOTS");
+        auto capture = [&](const QString &name) {
+            if (captures.isEmpty()) return;
+            QTest::qWait(100);
+            QVERIFY(receivingWindow->grabWindow().save(QDir(captures).filePath(name + ".png")));
+        };
+        capture("welcome-invitation");
+        QVERIFY(QMetaObject::invokeMethod(inbox, "clicked"));
+        auto *sheet = receivingWindow->findChild<QObject *>("shareDialog"); QVERIFY(sheet);
+        QTRY_VERIFY(sheet->property("visible").toBool());
+        auto *accept = findVisual(receivingWindow->contentItem(), "shareAcceptInvitation0");
+        QVERIFY(accept && accept->isVisible() && accept->isEnabled());
+        capture("review-invitation");
+        QVERIFY(QMetaObject::invokeMethod(accept, "clicked"));
+        QTRY_VERIFY(!receivingWindow->property("welcomeVisible").toBool());
+        QTRY_VERIFY(!sheet->property("visible").toBool());
+        QTRY_COMPARE(viewer.shareStatus(), QString("Saved"));
+        auto *viewStatus = receivingWindow->findChild<QQuickItem *>("shareButton"); QVERIFY(viewStatus);
+        QTRY_COMPARE(viewStatus->property("text").toString(), "View only");
+        QTRY_COMPARE(receivingWindow->title(), "Product roadmap");
+        QVERIFY(!peer.hasUnsavedChanges());
+        QTRY_COMPARE(peer.nodes().value(1).text, QString("Product roadmap"));
+        QVERIFY(peer.viewOnly());
+        QVERIFY(viewer.pendingInvitations().isEmpty());
+        QTRY_COMPARE(viewer.sharedMaps().size(), 1);
+        QCOMPARE(viewer.sharedMaps().first().toMap().value("role").toString(), "viewer");
+        QTRY_VERIFY(shareCoordinator->members().size() == 2 &&
+                    !shareCoordinator->members().last().toMap().value("pending").toBool());
+        QTRY_COMPARE(control("shareInvitationResult")->property("text").toString(), "robin joined");
+        QVERIFY(!control("shareCopyCode")->isVisible());
+        window->requestActivate();
+        click(control("shareRefreshMembers"));
+        QTRY_VERIFY(!shareCoordinator->membersLoading());
+        click(control("shareClose"));
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+        QVERIFY(!peer.setText(1, "Reader edit"));
+        QVERIFY(document->setText(1, "Team roadmap"));
+        QTRY_COMPARE(peer.nodes().value(1).text, QString("Team roadmap"));
+        QVERIFY(!peer.hasUnsavedChanges());
+        QTRY_COMPARE(shareCoordinator->shareStatus(), QString("Saved"));
+
+        // Sam quits before the invitation. Only a remembered sign-in survives.
+        class TestVault final : public ShareCredentialStore {
+            QByteArray saved;
+        public:
+            QByteArray read(const QString &, QString *) override { return saved; }
+            bool write(const QString &, const QByteArray &data, QString *) override { saved = data; return true; }
+            bool remove(const QString &, QString *) override { saved.clear(); return true; }
+        };
+        auto vault = std::make_shared<TestVault>();
+        {
+            ShareClient first;
+            first.enableRememberedLogin(vault);
+            first.setBaseUrl(address);
+            first.login("sam", "test-only");
+            QTRY_VERIFY(first.signedIn() && first.rememberedLogin());
+        }
+        const auto firstCode = shareCoordinator->invitationCode();
+        shareCoordinator->inviteOnMap("sam", "editor");
+        QTRY_VERIFY(!shareCoordinator->invitationCode().isEmpty() && shareCoordinator->invitationCode() != firstCode);
+        Engine writer(nullptr, Engine::InitialContent::Blank);
+        ShareClient restored;
+        ShareTransport transport;
+        ShareCoordinator editor(&writer, &restored, &transport, nullptr);
+        restored.enableRememberedLogin(vault);
+        QCOMPARE(editor.serverUrl(), address);
+        restored.setBaseUrl(editor.serverUrl());
+        QVERIFY(restored.restoreLogin());
+        QTRY_VERIFY(editor.signedIn() && !editor.mapsLoading());
+        QTRY_COMPARE(editor.pendingInvitations().size(), 1);
+        QCOMPARE(editor.unreadSharedMaps().size(), 1);
+        QVERIFY(editor.sharedMaps().isEmpty());
+        QVERIFY(editor.mapId().isEmpty());
+        const auto offline = editor.pendingInvitations().first().toMap();
+        QCOMPARE(offline.value("owner").toString(), "ada");
+        QCOMPARE(offline.value("name").toString(), "Product roadmap");
+        QCOMPARE(offline.value("role").toString(), "editor");
+        const auto reference = offline.value("inviteToken").toString();
+        QVERIFY(!reference.isEmpty() && reference != shareCoordinator->invitationCode());
+        editor.dismissSharedMapNotifications();
+        QSignalSpy replay(&transport, &ShareTransport::accountEventReceived);
+        transport.reconnectAccountEvents();
+        QTRY_VERIFY(replay.count() >= 2);
+        QCOMPARE(editor.pendingInvitations().size(), 1);
+        QVERIFY(editor.unreadSharedMaps().isEmpty());
+        editor.acceptInvitation(reference);
+        QTRY_COMPARE(editor.shareStatus(), QString("Saved"));
+        QVERIFY(editor.pendingInvitations().isEmpty());
+        QTRY_COMPARE(editor.sharedMaps().size(), 1);
+        QTRY_COMPARE(writer.nodes().value(1).text, QString("Team roadmap"));
+        QCOMPARE(editor.role(), QString("editor"));
+        QVERIFY(!writer.viewOnly());
+        QVERIFY(!writer.hasUnsavedChanges());
+        QVERIFY(writer.setText(1, "Edited by Sam"));
+        QVERIFY(writer.hasUnsavedChanges());
+        QTRY_COMPARE(peer.nodes().value(1).text, QString("Edited by Sam"));
+        QTRY_COMPARE(document->nodes().value(1).text, QString("Edited by Sam"));
+        QTRY_COMPARE(editor.shareStatus(), QString("Saved"));
+        QVERIFY(!writer.hasUnsavedChanges());
+        QVERIFY(document->hasUnsavedChanges()); // The owner's original draft is still local.
+        QVERIFY(!peer.hasUnsavedChanges());
+        QVERIFY(editor.disconnectSharing());
+        editor.signOut();
+        QVERIFY(viewer.disconnectSharing());
+        QVERIFY(shareCoordinator->disconnectSharing());
+        viewer.signOut();
+        shareCoordinator->signOut();
+    }
+
+    void shareViewerCanNavigateAndCopy() {
+        auto *add = window->findChild<QQuickItem *>("addMenuButton");
+        auto *actions = window->findChild<QQuickItem *>("historyActions");
+        auto *fold = window->findChild<QQuickItem *>("foldBranch");
+        auto *notes = window->findChild<QQuickItem *>("notesEditor");
+        QVERIFY(add && actions && notes);
+        document->setViewOnly(true);
+        auto restore = qScopeGuard([&] { document->setViewOnly(false); });
+        const auto before = document->documentBytes();
+        QVERIFY(!add->isEnabled());
+        QVERIFY(!actions->isEnabled());
+        QVERIFY(fold && fold->isEnabled());
+        QVERIFY(QMetaObject::invokeMethod(fold, "clicked"));
+        QVERIFY(document->selectedFolded());
+        QCOMPARE(document->visibleCount(), 1);
+        QCOMPARE(document->documentBytes(), before);
+        QVERIFY(QMetaObject::invokeMethod(fold, "clicked"));
+        QVERIFY(!document->selectedFolded());
+        QVERIFY(notes->property("readOnly").toBool());
+        canvas->beginEdit(1);
+        QVERIFY(!canvas->editing());
+        QTest::keyClick(window, Qt::Key_A);
+        QVERIFY(!canvas->editing());
+        QTest::keyClick(window, Qt::Key_Right);
+        QVERIFY(document->selectedId() > 1);
+        QTest::keyClick(window, Qt::Key_C, Qt::ControlModifier);
+        QVERIFY(!QGuiApplication::clipboard()->text().isEmpty());
+        QTest::keyClick(window, Qt::Key_Delete);
+        QTest::keyClick(window, Qt::Key_Tab);
+        QCOMPARE(document->documentBytes(), before);
+        document->setViewOnly(false);
+        QVERIFY(add->isEnabled());
+        QVERIFY(actions->isEnabled());
+        QVERIFY(!notes->property("readOnly").toBool());
+    }
+
     void shareSignedInFlow() {
         QQmlComponent mockComponent(qml);
-        mockComponent.setData(
-            "\n"
-            "            import QtQuick\n"
-            "            QtObject {\n"
-            "                property bool signedIn: true\n"
-            "                property bool canInvite: true\n                property bool reconnecting: false\n                property bool rememberedLogin: true\n"
-            "                property string accountName: \"acct_test\"\n"
-            "                property string shareStatus: \"Live\"\n"
-            "                property string mapId: \"map-test\"\n"
-            "                property string invitationCode: \"invite-test-code\"\n"
-            "                property string serverUrl: \"https://share.example\"\n"
-            "                property var presets: [\"https://share.example\"]\n"
-            "                property var sharedMaps: []\n"
-            "                property string displayName: \"ada\"\n"
-            "                property var members: [{accountId: \"acct_test\", name: \"ada\", role: \"owner\"}, {accountId: \"acct_bob\", name: \"bob\", role: \"viewer\", pending: true}]\n"
-            "                property var invited: []\n"
-            "                property bool disconnected: false\n"
-            "                signal operationSucceeded(string action)\n"
-            "                signal operationFailed(string message)\n"
-            "                function refreshSharedMaps() {}\n"
-            "                function refreshMembers() {}\n"
-            "                function inviteOnMap(account, role) { invited = invited.concat([account + \":\" + role]) }\n"
-            "                function disconnectSharing() { disconnected = true }\n"
-            "                function signOut() { signedIn = false; rememberedLogin = false }\n"
-            "            }\n"
-            "        \n"
-        , QUrl());
+        mockComponent.loadUrl(QUrl::fromLocalFile(QFINDTESTDATA("fixtures/SharingMock.qml")));
+        QVERIFY2(mockComponent.isReady(), qPrintable(mockComponent.errorString()));
         QScopedPointer<QObject> mock(mockComponent.create()); QVERIFY(mock);
         QQmlContext context(qml->rootContext());
         context.setContextProperty("share", mock.data());
@@ -307,43 +512,171 @@ public:
         QScopedPointer<QObject> popup(component.create(&context));
         QVERIFY2(popup, qPrintable(component.errorString()));
         popup->setProperty("parent", QVariant::fromValue(window->contentItem()));
+        popup->setProperty("mapTitle", "Product roadmap");
+        const QString captures = qEnvironmentVariable("MINDARCHY_SHARE_SCREENSHOTS");
+        auto capture = [&](const QString &name) {
+            if (captures.isEmpty()) return;
+            QTest::qWait(100);
+            QVERIFY(window->grabWindow().save(QDir(captures).filePath(name + ".png")));
+        };
         QVERIFY(QMetaObject::invokeMethod(popup.data(), "open"));
         QTest::qWait(150);
         auto *invite = popup->findChild<QObject *>("shareInvite"); QVERIFY(invite);
         auto *account = popup->findChild<QObject *>("shareAccount"); QVERIFY(account);
         QVERIFY(account->property("visible").toBool());
         QVERIFY(!invite->property("enabled").toBool());
-        account->setProperty("text", "acct_friend");
+        capture("owner");
+        auto *choice = popup->findChild<QQuickItem *>("shareRole"); QVERIFY(choice);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          choice->mapToScene(QPointF(choice->width()/2, choice->height()/2)).toPoint());
+        auto *options = choice->property("popup").value<QObject *>(); QVERIFY(options);
+        QTRY_VERIFY(options->property("visible").toBool());
+        capture("permission");
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!options->property("visible").toBool());
+        QVERIFY(popup->property("visible").toBool());
+        account->setProperty("text", "Ada");
+        QVERIFY(!invite->property("enabled").toBool());
+        account->setProperty("text", "Sam Lee");
+        QVERIFY(!invite->property("enabled").toBool());
+        account->setProperty("text", "Taylor");
         QVERIFY(invite->property("enabled").toBool());
         QVERIFY(popup->findChild<QObject *>("shareMembers")->property("visible").toBool());
         QVERIFY(QMetaObject::invokeMethod(account, "forceActiveFocus"));
         QTest::keyClick(window, Qt::Key_Return);
-        QCOMPARE(mock->property("invited").toStringList(), QStringList{"acct_friend:editor"});
+        QCOMPARE(mock->property("invited").toStringList(), QStringList{"Taylor:editor"});
         QCOMPARE(popup->property("pending").toString(), QString("invite"));
+        QVERIFY(!invite->property("enabled").toBool());
         QMetaObject::invokeMethod(mock.data(), "operationSucceeded", Q_ARG(QString, "invite"));
-        QVERIFY(popup->property("feedback").toString().startsWith("acct_friend will see"));
-        account->setProperty("text", "acct_friend");
+        auto *result=popup->findChild<QObject *>("shareInvitationResult"); QVERIFY(result);
+        QCOMPARE(result->property("text").toString(), "Invited Taylor");
+        auto *hint = popup->findChild<QObject *>("shareDeliveryHint"); QVERIFY(hint);
+        QVERIFY(hint->property("text").toString().contains("Shared maps"));
+        mock->setProperty("automaticInvitationDelivery", false);
+        QVERIFY(hint->property("text").toString().contains("send them this code"));
+        mock->setProperty("automaticInvitationDelivery", true);
+        auto *copy=popup->findChild<QObject *>("shareCopyCode"); QVERIFY(copy);
+        QVERIFY(copy->property("visible").toBool());
+        const QString screenshot = qEnvironmentVariable("MINDARCHY_SHARE_SIGNED_SCREENSHOT");
+        if (!screenshot.isEmpty()) { QTest::qWait(100); QVERIFY(window->grabWindow().save(screenshot)); }
+        QVERIFY(QMetaObject::invokeMethod(copy, "clicked"));
+        QCOMPARE(QGuiApplication::clipboard()->text(), QString("invite-test-code"));
         auto *stop = popup->findChild<QObject *>("shareStopSharing"); QVERIFY(stop);
         QVERIFY(QMetaObject::invokeMethod(stop, "clicked"));
         QVERIFY(!mock->property("disconnected").toBool());
         QVERIFY(popup->property("confirmStop").toBool());
-        popup->setProperty("confirmStop", false);
-        auto *code = popup->findChild<QObject *>("shareInvitationCode"); QVERIFY(code);
-        QCOMPARE(code->property("text").toString(), QString("invite-test-code"));
-        QVERIFY(code->property("visible").toBool());
-        const QString screenshot = qEnvironmentVariable("MINDARCHY_SHARE_SIGNED_SCREENSHOT");
-        if (!screenshot.isEmpty()) QVERIFY(window->grabWindow().save(screenshot));
+        capture("stop");
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!popup->property("confirmStop").toBool());
+        QVERIFY(popup->property("visible").toBool());
+        QVERIFY(!mock->property("disconnected").toBool());
+
         auto *tabs = popup->findChild<QObject *>("shareTabs"); QVERIFY(tabs);
         tabs->setProperty("currentIndex", 1);
-        auto *join = popup->findChild<QObject *>("shareJoinToken"); QVERIFY(join);
-        QTRY_VERIFY(join->property("visible").toBool());
+        capture("empty");
+        auto *toggle=popup->findChild<QObject *>("shareCodeToggle"); QVERIFY(toggle);
+        QVERIFY(QMetaObject::invokeMethod(toggle, "clicked"));
+        auto *join = popup->findChild<QQuickItem *>("shareJoinToken"); QVERIFY(join);
+        QTRY_VERIFY(join->isVisible());
+        QTRY_VERIFY(join->hasActiveFocus());
         QVERIFY(!account->property("visible").toBool());
+        join->setProperty("text", "   code-one  ");
+        QTest::keyClick(window, Qt::Key_Return);
+        QCOMPARE(mock->property("accepted").toString(), "code-one");
+        QMetaObject::invokeMethod(mock.data(), "operationFailed", Q_ARG(QString, "That invitation has expired."));
+        QCOMPARE(join->property("text").toString().trimmed(), "code-one");
+        capture("code-error");
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!join->isVisible());
+        QVERIFY(popup->property("visible").toBool());
+        QVERIFY(join->property("text").toString().isEmpty());
+        QVERIFY(popup->property("feedback").toString().isEmpty());
+        QVariantList invitations{QVariantMap{{"id","m-invite"}, {"name","Design review"}, {"owner","Max"},
+                                            {"role","viewer"}, {"inviteToken","code-two"}}};
+        mock->setProperty("pendingInvitations", invitations);
+        mock->setProperty("unreadSharedMaps", invitations);
+        mock->setProperty("sharedMaps", QVariantList{
+            QVariantMap{{"id","map-test"}, {"name","Product roadmap"}, {"role","owner"}},
+            QVariantMap{{"id","other"}, {"name","Research notes"}, {"owner","Sam Lee"}, {"role","editor"}}});
+        capture("library");
+        auto *accept = findVisual(window->contentItem(), "shareAcceptInvitation0"); QVERIFY(accept);
+        QVERIFY(QMetaObject::invokeMethod(accept, "clicked"));
+        QCOMPARE(mock->property("accepted").toString(), "code-two");
+        QMetaObject::invokeMethod(mock.data(), "operationSucceeded", Q_ARG(QString, "join"));
+        QMetaObject::invokeMethod(mock.data(), "sharedMapWindowRequested", Q_ARG(QString, "https://share.example"), Q_ARG(QString, "m-invite"));
+        QTRY_VERIFY(!popup->property("visible").toBool());
+
+        mock->setProperty("mapId", "");
+        mock->setProperty("members", QVariantList{});
+        tabs->setProperty("currentIndex", 0);
+        QVERIFY(QMetaObject::invokeMethod(popup.data(), "open"));
+        QTRY_VERIFY(account->property("visible").toBool());
+        capture("local");
+        account->setProperty("text", "Jo");
+        auto *permission = popup->findChild<QObject *>("shareRole"); QVERIFY(permission);
+        permission->setProperty("currentIndex", 1);
+        auto *start = popup->findChild<QObject *>("shareShare"); QVERIFY(start);
+        QVERIFY(QMetaObject::invokeMethod(start, "clicked"));
+        QCOMPARE(mock->property("uploads").toInt(), 1);
+        mock->setProperty("mapId", "map-new");
+        QMetaObject::invokeMethod(mock.data(), "operationSucceeded", Q_ARG(QString, "share"));
+        QCOMPARE(mock->property("invited").toStringList().last(), "Jo:viewer");
+        QMetaObject::invokeMethod(mock.data(), "operationFailed", Q_ARG(QString, "Check the username and try again."));
+        QCOMPARE(account->property("text").toString(), "Jo");
+        QVERIFY(popup->property("feedback").toString().startsWith("The map is shared."));
+        capture("invite-error");
+        QCOMPARE(permission->property("currentIndex").toInt(), 1);
+        QVERIFY(QMetaObject::invokeMethod(invite, "clicked"));
+        QCOMPARE(mock->property("uploads").toInt(), 1);
+        QCOMPARE(mock->property("invited").toStringList().size(), 3);
+        QMetaObject::invokeMethod(mock.data(), "operationSucceeded", Q_ARG(QString, "invite"));
+        mock->setProperty("canInvite", false);
+        mock->setProperty("role", "viewer");
+        QVERIFY(!account->property("visible").toBool());
+        auto *status = popup->findChild<QObject *>("shareStatusLabel"); QVERIFY(status);
+        QCOMPARE(status->property("text").toString(), "View only · Live");
+        mock->setProperty("members", QVariantList{
+            QVariantMap{{"name", "Taylor"}, {"role", "owner"}},
+            QVariantMap{{"name", "Ada"}, {"role", "viewer"}, {"accountId", "acct_test"}}});
+        capture("viewer");
+        const auto original = window->size();
+        const auto inspector = window->property("inspectorVisible");
+        window->resize(600, 540);
+        popup->setProperty("mapTitle", QString("This is an unusually long map title ").repeated(5));
+        QVariantList people;
+        for (int i = 0; i < 20; ++i)
+            people.append(QVariantMap{{"name", QString("A long account name ").repeated(5) + QString::number(i)},
+                                     {"role", "viewer"}, {"pending", i % 2 == 0}});
+        mock->setProperty("members", people);
+        auto *scroll = popup->findChild<QQuickItem *>("shareScroll"); QVERIFY(scroll);
+        QTRY_VERIFY(scroll->property("contentHeight").toReal() > scroll->height());
+        QTRY_VERIFY(popup->property("height").toReal() <= window->height() - 32);
+        QTRY_VERIFY(popup->findChild<QObject *>("shareTitle")->property("truncated").toBool());
+        capture("long");
+        auto *last = findVisual(window->contentItem(), "sharePerson19"); QVERIFY(last);
+        scroll->setProperty("contentY", scroll->property("contentHeight").toReal() - scroll->height());
+        QTRY_VERIFY(last->mapToItem(scroll, QPointF()).y() > 0);
+        QTRY_VERIFY(last->mapToItem(scroll, QPointF()).y() + last->height() <= scroll->height());
+        tabs->setProperty("currentIndex", 1);
+        QTRY_COMPARE(scroll->property("contentY").toReal(), 0.0);
+        window->resize(original);
+        window->setProperty("inspectorVisible", inspector);
+        auto *profile = popup->findChild<QObject *>("shareProfile"); QVERIFY(profile);
+        QVERIFY(QMetaObject::invokeMethod(profile, "clicked"));
+        capture("profile");
         auto *signOut = popup->findChild<QObject *>("shareSignOut"); QVERIFY(signOut);
         QVERIFY(signOut->property("visible").toBool());
         QVERIFY(QMetaObject::invokeMethod(signOut, "clicked"));
         QVERIFY(!mock->property("signedIn").toBool());
         QVERIFY(!mock->property("rememberedLogin").toBool());
         QVERIFY(!signOut->property("visible").toBool());
+        capture("signed-out");
+        mock->setProperty("rememberedLogin", true);
+        auto *forget = popup->findChild<QQuickItem *>("shareForgetLogin"); QVERIFY(forget);
+        QTRY_VERIFY(forget->isVisible());
+        auto *cancel = popup->findChild<QQuickItem *>("shareCancelSignIn"); QVERIFY(cancel);
+        QVERIFY(forget->mapToScene({0, forget->height()}).y() <= cancel->mapToScene({0, 0}).y());
+        capture("offline-login");
         QVERIFY(QMetaObject::invokeMethod(popup.data(), "close"));
     }
     void branchStylePickerTracksUndo() {
@@ -464,6 +797,118 @@ public:
 #endif
         window->requestActivate(); canvas->forceActiveFocus();
         document->undo(); QCOMPARE(document->nodes()[2].image.width,120.);
+    }
+    void toolbarRecentPreviewsAndOpensMap() {
+        QTemporaryDir dir;
+        Engine writer(nullptr, Engine::InitialContent::Blank);
+        writer.setRecentDirectory(dir.filePath("history"));
+        const auto missing = dir.filePath("Removed.omm");
+        QVERIFY(writer.save(missing));
+        QVERIFY(QFile::remove(missing));
+        writer.loadFixture(9);
+        writer.setThemeId("sage");
+        QVERIFY(writer.save(dir.filePath("Garden.omm")));
+        writer.loadFixture(15);
+        writer.setThemeId("porcelain");
+        writer.setLayout("Vertical");
+        const auto first = dir.filePath("Plans & ideas.omm");
+        QVERIFY(writer.save(first));
+        document->setRecentDirectory(dir.filePath("history"));
+        auto reset = qScopeGuard([&] { document->setRecentDirectory({}); });
+        auto *button = window->findChild<QQuickItem *>("fileMenuButton"); QVERIFY(button);
+        auto *menu = window->findChild<QObject *>("fileActionsMenu"); QVERIFY(menu);
+        auto *recent = window->findChild<QObject *>("toolbarRecentMenu"); QVERIFY(recent);
+        button->forceActiveFocus();
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(menu->property("opened").toBool());
+        QTest::keyClick(window, Qt::Key_Down);
+        QTest::keyClick(window, Qt::Key_Down);
+        QTest::keyClick(window, Qt::Key_Right);
+        QTRY_VERIFY(recent->property("opened").toBool());
+        QCOMPARE(recent->property("documents").toList().size(), 3);
+        auto *preview = findVisual(window->contentItem(), "toolbarRecentPreview0"); QVERIFY(preview);
+        QTRY_COMPARE(preview->property("status").toInt(), 1); // Image.Ready
+        auto *unavailable = findVisual(window->contentItem(), "toolbarRecentItem2"); QVERIFY(unavailable);
+        QVERIFY(!unavailable->isEnabled());
+        if (const auto path = qEnvironmentVariable("MINDARCHY_RECENT_MENU_SCREENSHOT"); !path.isEmpty()) {
+            QTest::qWait(200); QVERIFY(window->grabWindow().save(path));
+        }
+        QSignalSpy opened(document, &Engine::openDocumentRequested);
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_COMPARE(opened.size(), 1);
+        QCOMPARE(opened.first().first().toString(), first);
+        QTRY_VERIFY(!menu->property("visible").toBool());
+        auto center = [](QQuickItem *item) { return item->mapToScene(item->boundingRect().center()).toPoint(); };
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, center(button));
+        QTRY_VERIFY(menu->property("opened").toBool());
+        auto *row = findVisual(window->contentItem(), "toolbarRecentMenuEntry"); QVERIFY(row);
+        QTest::mouseMove(window, center(row));
+        QTRY_VERIFY(recent->property("opened").toBool());
+        auto *clear = findVisual(window->contentItem(), "toolbarClearRecentAction"); QVERIFY(clear);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, center(clear));
+        QTRY_VERIFY(writer.recentDocuments().isEmpty());
+        QTRY_VERIFY(!menu->property("visible").toBool());
+        QCOMPARE(opened.size(), 1);
+    }
+    void toolbarRecentHistoryFitsSmallWindow() {
+        QTemporaryDir dir;
+        Engine writer(nullptr, Engine::InitialContent::Blank);
+        writer.setRecentDirectory(dir.filePath("history"));
+        for (int i = 0; i < 15; ++i)
+            QVERIFY(writer.save(dir.filePath(QString("Long map name with & and number %1.omm").arg(i))));
+        const auto oldSize = window->size();
+        const auto inspector = window->property("inspectorVisible");
+        auto reset = qScopeGuard([&] {
+            document->setRecentDirectory({});
+            window->resize(oldSize);
+            window->setProperty("inspectorVisible", inspector);
+        });
+        document->setRecentDirectory(dir.filePath("history"));
+        window->resize(640, 660);
+        auto *button = window->findChild<QQuickItem *>("fileMenuButton"); QVERIFY(button);
+        auto *menu = window->findChild<QObject *>("fileActionsMenu"); QVERIFY(menu);
+        auto *recent = window->findChild<QObject *>("toolbarRecentMenu"); QVERIFY(recent);
+        button->forceActiveFocus();
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(menu->property("opened").toBool());
+        QTest::keyClick(window, Qt::Key_Down);
+        QTest::keyClick(window, Qt::Key_Down);
+        QTest::keyClick(window, Qt::Key_Right);
+        QTRY_VERIFY(recent->property("opened").toBool());
+        QCOMPARE(recent->property("documents").toList().size(), 15);
+        for (int i = 0; i < 15; ++i) QTest::keyClick(window, Qt::Key_Down);
+        auto *clear = findVisual(window->contentItem(), "toolbarClearRecentAction"); QVERIFY(clear);
+        QTRY_VERIFY(clear->hasActiveFocus());
+        QTRY_VERIFY(window->contentItem()->boundingRect().contains(clear->mapRectToScene(clear->boundingRect())));
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!recent->property("visible").toBool());
+        QVERIFY(menu->property("opened").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!menu->property("visible").toBool());
+        QCOMPARE(writer.recentDocuments().size(), 15);
+    }
+    void labeledInspectorAndConnectionMenu() {
+        window->setProperty("inspectorVisible", true);
+        auto *tabs = window->findChild<QQuickItem *>("inspectorTabs"); QVERIFY(tabs);
+        tabs->setProperty("currentIndex", 0);
+        for (const QString &name : {"Horizontal", "Vertical", "Compact", "Narrow", "Standard", "Wide", "Automatic", "Manual"}) {
+            auto *label = findVisual(window->contentItem(), "map-option-" + name + "-label"); QVERIFY(label);
+            QTRY_VERIFY(label->isVisible());
+            QCOMPARE(label->property("text").toString(), name);
+            QTRY_VERIFY(!label->property("truncated").toBool());
+        }
+        auto *picker = window->findChild<QQuickItem *>("branchStylePicker"); QVERIFY(picker);
+        auto *popup = picker->property("popup").value<QObject *>(); QVERIFY(popup);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, picker->mapToScene(picker->boundingRect().center()).toPoint());
+        QTRY_VERIFY(popup->property("opened").toBool());
+        if (const auto path = qEnvironmentVariable("MINDARCHY_CONNECTIONS_SCREENSHOT"); !path.isEmpty()) {
+            QTest::qWait(150); QVERIFY(window->grabWindow().save(path));
+        }
+        QTest::keyClick(window, Qt::Key_Down);
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(!popup->property("visible").toBool());
+        QCOMPARE(document->branchStyle(), QString("Angular"));
+        document->undo();
     }
     void recentMenuRefreshesAndClearsSharedHistory() {
         QTemporaryDir dir; Engine writer(nullptr,Engine::InitialContent::Blank);
@@ -994,6 +1439,9 @@ public:
         auto *dialog = window->findChild<QObject *>("closeConfirmation");
         QVERIFY(dialog);
         QTRY_VERIFY(dialog->property("visible").toBool());
+        if (const auto path = qEnvironmentVariable("MINDARCHY_CLOSE_SCREENSHOT"); !path.isEmpty()) {
+            QTest::qWait(150); QVERIFY(window->grabWindow().save(path));
+        }
         QVERIFY(QMetaObject::invokeMethod(dialog, "close"));
         QVERIFY(window->isVisible());
         const QString path = dir.filePath("close.omm");
@@ -1043,6 +1491,12 @@ public:
         QCOMPARE(indicator->property("glowColor").value<QColor>(), QColor(QStringLiteral("#a5eeb4")));
     }
     void initTestCase() {
+        const auto captureTheme = qEnvironmentVariable("MINDARCHY_SHARE_THEME");
+        if (!captureTheme.isEmpty()) {
+            const QString dir = shellThemeDirectory.path() + "/theme";
+            QVERIFY(QDir().mkpath(dir));
+            QVERIFY(QFile::copy(captureTheme, dir + "/colors.toml"));
+        }
         auto *shellTheme = new ShellTheme(shellThemeDirectory.path(), this);
         qmlRegisterSingletonInstance("Mindarchy", 1, 0, "ShellTheme", shellTheme);
         qmlRegisterUncreatableType<Engine>("Mindarchy", 1, 0, "Engine", "Provided by application");
@@ -1372,7 +1826,7 @@ public:
         auto *menu=window->findChild<QObject *>("fileActionsMenu"); QVERIFY(menu);
         button->forceActiveFocus(); QTest::keyClick(window,Qt::Key_Return);
         QTRY_VERIFY(menu->property("opened").toBool());
-        QCOMPARE(menu->property("count").toInt(),7);
+        QCOMPARE(menu->property("count").toInt(),8);
         auto *first=window->findChild<QQuickItem *>("newDocumentButton"); QVERIFY(first);
         QTRY_VERIFY(first->hasActiveFocus());
         auto *quit=window->findChild<QQuickItem *>("quitMindarchyButton"); QVERIFY(quit);

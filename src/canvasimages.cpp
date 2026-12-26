@@ -32,7 +32,7 @@ QRectF MindCanvas::imageWorldRect(int id) const {
     return m_engine?m_engine->nodes().value(id).image.rect(displayRect(id),imageWidth(id)):QRectF();
 }
 QRectF MindCanvas::imageSelectionRect() const {
-    if(m_imageSelected<0 || !m_engine || !m_engine->selectedIds().contains(m_imageSelected) || editing() || m_dragging) return {};
+    if(m_imageSelected<0 || !m_engine || m_engine->viewOnly() || !m_engine->selectedIds().contains(m_imageSelected) || editing() || m_dragging) return {};
     const auto r=imageWorldRect(m_imageSelected);
     return r.isEmpty()?QRectF():QRectF(mapFromWorld(r.topLeft()),r.size()*m_zoom);
 }
@@ -52,11 +52,11 @@ void MindCanvas::cancelImageResize() {
     m_imageResizeHandle=-1; m_imageResizeWidth=0; refresh(); emit viewChanged();
 }
 void MindCanvas::dragEnterEvent(QDragEnterEvent *event) {
-    if(acceptsImage(event->mimeData())) { event->setDropAction(Qt::CopyAction); event->accept(); }
+    if(m_engine && !m_engine->viewOnly() && acceptsImage(event->mimeData())) { event->setDropAction(Qt::CopyAction); event->accept(); }
     else event->ignore();
 }
 void MindCanvas::dragMoveEvent(QDragMoveEvent *event) {
-    m_imageDrop=acceptsImage(event->mimeData()) && boundingRect().contains(event->position()) ? hit(event->position()):-1;
+    m_imageDrop=m_engine && !m_engine->viewOnly() && acceptsImage(event->mimeData()) && boundingRect().contains(event->position()) ? hit(event->position()):-1;
     emit viewChanged();
     if(m_imageDrop>=0) { event->setDropAction(Qt::CopyAction); event->accept(); } else event->ignore();
 }
@@ -64,7 +64,7 @@ void MindCanvas::dragLeaveEvent(QDragLeaveEvent *event) { m_imageDrop=-1; emit v
 void MindCanvas::dropEvent(QDropEvent *event) {
     const int id=boundingRect().contains(event->position())?hit(event->position()):-1;
     m_imageDrop=-1; emit viewChanged();
-    if(id<0 || !acceptsImage(event->mimeData())) { event->ignore(); return; }
+    if(!m_engine || m_engine->viewOnly() || id<0 || !acceptsImage(event->mimeData())) { event->ignore(); return; }
     if(editing()) emit commitRequested();
     if(editing()) { event->ignore(); return; }
     bool success=false;

@@ -2,11 +2,32 @@
     <file>qml/WelcomeScreen.qml</file>
     <file>qml/DocumentWorkspace.qml</file>
     <file>qml/ShareDialog.qml</file>
+    <file>qml/ShareControls.qml</file>
+    <file>qml/ShareStatus.js</file>
+    <file>qml/ShareAccount.qml</file>
+    <file>qml/ShareMap.qml</file>
     <file>qml/CodingAgentDialog.qml</file>
     <file>qml/SharedMaps.qml</file>
     <file>qml/PresenceStrip.qml</file>
     <file>qml/DocumentTabStrip.qml</file>
     <file>qml/DesktopMenus.qml</file>
+    <file>qml/RecentMenu.qml</file>
+    <file>qml/icons/help.svg</file>
+    <file>qml/icons/window.svg</file>
+    <file>qml/icons/history.svg</file>
+    <file>qml/icons/trash.svg</file>
+    <file>qml/inset/Button.qml</file>
+    <file>qml/inset/CheckBox.qml</file>
+    <file>qml/inset/ComboBox.qml</file>
+    <file>qml/inset/Menu.qml</file>
+    <file>qml/inset/MenuItem.qml</file>
+    <file>qml/inset/Separator.qml</file>
+    <file>qml/inset/SpinBox.qml</file>
+    <file>qml/inset/Style.qml</file>
+    <file>qml/inset/Surface.qml</file>
+    <file>qml/inset/TabButton.qml</file>
+    <file>qml/inset/ToolButton.qml</file>
+    <file>qml/inset/qmldir</file>
     <file>qml/UpdateDialog.qml</file>
     <file>qml/icons/menu.svg</file>
     <file>qml/icons/files.svg</file>

@@ -39,6 +39,7 @@ public:
         emit mapCreated(createdMapId);
     }
     void maps() override { emit mapsReady(); }
+    void members(const QString &mapId) override { emit membersReady(mapId, {}); }
     QVariantList mapSummaries() const override { return fakeMaps; }
     void upsertMapSummary(const QVariantMap &summary) override {
         const QString id = summary.value("id").toString();
@@ -69,6 +70,7 @@ public:
 class FakeTransport : public ShareTransport {
 public:
     using ShareTransport::ShareTransport;
+    void connectAccountEvents(const QString &) override {}
     QList<QByteArray> edits;
     void submitEdit(const QByteArray &payload,const QString &) override { edits.append(payload); }
     void setSessionCookie(const QString &value) override { sessionCookie = value; }
@@ -475,6 +477,7 @@ private slots:
             QVERIFY(reopened.engine.open(path));
             QCOMPARE(reopened.coordinator->mapId(), mapId);
             QCOMPARE(reopened.coordinator->serverUrl(), first.coordinator->serverUrl());
+            QCOMPARE(ShareSettings().serverUrl(), "http://127.0.0.1:19999");
             if (!loginFirst) reopened.coordinator->signIn("ada", "secret");
             QCOMPARE(reopened.transport->lastJoined, mapId);
             QVERIFY(reopened.transport->online);
@@ -503,7 +506,8 @@ private slots:
         QCOMPARE(h.coordinator->mapId(), h.client->createdMapId);
         QVERIFY(h.coordinator->canInvite());
         QCOMPARE(h.transport->joins.last(), h.client->createdMapId);
-        QVERIFY(!warnings.isEmpty());
+        QVERIFY(warnings.isEmpty());
+        QVERIFY(!h.coordinator->linkWarning().isEmpty());
         const auto original = h.client->createdMapId;
         h.coordinator->shareCurrentMap();
         QCOMPARE(h.client->createdMapId, original);
@@ -681,6 +685,66 @@ private slots:
         h.restore();
     }
 
+    void viewersFollowTheMapWithoutMakingOrSendingEdits() {
+        Harness h;
+        QVERIFY(h.setup());
+        const QString mapId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        h.client->fakeMaps = {QVariantMap{{"id", mapId}, {"role", "viewer"}}};
+        h.coordinator->signIn("ada", "secret");
+        h.coordinator->joinSharedMap(mapId);
+        QVERIFY(h.engine.viewOnly());
+
+        Engine peer(nullptr, Engine::InitialContent::Blank);
+        QVERIFY(peer.setText(1, "Team plan"));
+        peer.addChild();
+        peer.select(1);
+        peer.toggleFold();
+        const auto snapshot = [&] {
+            return QString::fromLatin1(QJsonDocument(LiveOperations::normalize(peer.documentBytes()))
+                                       .toJson(QJsonDocument::Compact).toBase64());
+        };
+        QJsonObject frame{{"type", "hello"}, {"mapId", mapId}, {"role", "viewer"}, {"protocol", 2},
+                          {"epoch", "first"}, {"revision", 1}, {"state", snapshot()}};
+        emit h.transport->liveMessage(frame);
+        emit h.transport->joined(mapId, "viewer");
+        QCOMPARE(h.engine.nodes().value(1).text, QString("Team plan"));
+        const auto before = h.engine.documentBytes();
+        h.engine.select(1);
+        QVERIFY(!h.engine.setText(1, "Changed"));
+        h.engine.setNotes("New notes");
+        h.engine.addChild();
+        h.engine.toggleTask();
+        h.engine.setLayout("Vertical");
+        QVERIFY(!h.engine.canUndo());
+        QVERIFY(!h.engine.canRedo());
+        h.engine.undo();
+        h.engine.redo();
+        const int child = h.engine.nodes().value(1).children.first();
+        QCOMPARE(h.engine.visibleCount(), 1);
+        QVERIFY(h.engine.revealSearchNode(child));
+        QCOMPARE(h.engine.visibleCount(), 2);
+        QCOMPARE(h.engine.documentBytes(), before);
+        h.engine.select(child);
+        QCOMPARE(h.engine.selectedId(), child);
+        h.engine.removeSelected();
+        QCOMPARE(h.engine.documentBytes(), before);
+        QVERIFY(peer.setText(1, "Updated by the team"));
+        frame["type"] = "applied";
+        frame["revision"] = 2;
+        frame["state"] = snapshot();
+        emit h.transport->liveMessage(frame);
+        QCOMPARE(h.engine.nodes().value(1).text, QString("Updated by the team"));
+        QCOMPARE(h.engine.selectedId(), child);
+        QCOMPARE(h.engine.visibleCount(), 2);
+        QVERIFY(h.transport->edits.isEmpty());
+        QCOMPARE(h.transport->submitCount, 0);
+        QVERIFY(h.coordinator->disconnectSharing());
+        QVERIFY(!h.engine.viewOnly());
+        QCOMPARE(h.engine.visibleCount(), 1);
+        QVERIFY(h.engine.setText(1, "My local copy"));
+        h.restore();
+    }
+
     void joinSharedMapAttachesJoinsAndHydrates() {
         Harness h;
         h.setup();
@@ -824,6 +888,224 @@ private slots:
         QCOMPARE(h.client->acceptedTokens, QStringList{"opaque-invite-token"});
         QCOMPARE(h.transport->joins.last(), QString("m-invited"));
         QVERIFY(h.coordinator->unreadSharedMaps().isEmpty());
+        h.restore();
+    }
+
+    void dismissingNotificationsKeepsInvitationsAvailableUntilAccepted() {
+        Harness h; QVERIFY(h.setup());
+        h.coordinator->chooseServer("https://inbox.example/" + QUuid::createUuid().toString(QUuid::WithoutBraces));
+        h.coordinator->signIn("ada", "secret");
+        const auto invite = [&](const QString &token) {
+            h.transport->shareMapEvent({{"type", "map_invitation"}, {"mapId", "m-invited"},
+                                       {"name", "<b>Planning</b>"}, {"ownerName", "Sam"},
+                                       {"role", "viewer"}, {"token", token}});
+        };
+        invite("first");
+        h.coordinator->dismissSharedMapNotifications();
+        QVERIFY(h.coordinator->unreadSharedMaps().isEmpty());
+        h.coordinator->refreshSharedMaps();
+        QCOMPARE(h.coordinator->pendingInvitations().size(), 1);
+        QCOMPARE(h.coordinator->pendingInvitations().first().toMap().value("name").toString(), "Planning");
+        invite("replacement");
+        QCOMPARE(h.coordinator->pendingInvitations().size(), 1);
+        QCOMPARE(h.coordinator->pendingInvitations().first().toMap().value("inviteToken").toString(), "replacement");
+        h.client->acceptedMapId = "m-invited";
+        h.coordinator->acceptInvitation("replacement");
+        QVERIFY(h.coordinator->pendingInvitations().isEmpty());
+        QVERIFY(h.coordinator->unreadSharedMaps().isEmpty());
+        h.restore();
+    }
+
+    void invitationReadStateSurvivesRelaunchWithoutSavingTheCode() {
+        Harness h; QVERIFY(h.setup());
+        const auto restore = qScopeGuard([&] { h.restore(); });
+        const auto address = "https://inbox.example/" + QUuid::createUuid().toString(QUuid::WithoutBraces);
+        QVERIFY(h.coordinator->chooseServer(address));
+        h.coordinator->signIn("ada", "secret");
+        const QJsonObject ready{{"type", "ready"}, {"invitationIds", QJsonArray{"stable-id"}}};
+        QJsonObject invitation{{"type", "map_invitation"}, {"mapId", "m-shared"},
+                               {"name", "Design"}, {"role", "editor"}, {"token", "private-code"},
+                               {"invitationId", "stable-id"}, {"expiresAt", QDateTime::currentSecsSinceEpoch() + 120}};
+        h.transport->shareMapEvent(invitation);
+        h.coordinator->dismissSharedMapNotifications();
+        h.transport->shareMapEvent(ready);
+        invitation["token"] = "inbox.m-shared.stable-id";
+        h.transport->shareMapEvent(invitation);
+        QCOMPARE(h.coordinator->pendingInvitations().size(), 1);
+        QVERIFY(h.coordinator->unreadSharedMaps().isEmpty());
+        h.coordinator.reset();
+
+        Harness launched; QVERIFY(launched.setup());
+        launched.coordinator->signIn("ada", "secret");
+        QVERIFY(launched.coordinator->pendingInvitations().isEmpty());
+        launched.transport->shareMapEvent(ready);
+        launched.transport->shareMapEvent(invitation);
+        QCOMPARE(launched.coordinator->pendingInvitations().size(), 1);
+        QVERIFY(launched.coordinator->unreadSharedMaps().isEmpty());
+        QSettings settings(QSettings::defaultFormat(), QSettings::UserScope, "Mindarchy", "Mindarchy");
+        for (const auto &key : settings.allKeys()) {
+            const auto value = settings.value(key).toStringList().join(' ');
+            QVERIFY(!value.contains("private-code") && !value.contains("stable-id"));
+        }
+        invitation["invitationId"] = "replacement-id";
+        invitation["token"] = "new-code";
+        invitation["role"] = "viewer";
+        launched.transport->shareMapEvent(invitation);
+        QCOMPARE(launched.coordinator->pendingInvitations().size(), 1);
+        QCOMPARE(launched.coordinator->unreadSharedMaps().size(), 1);
+        QCOMPARE(launched.coordinator->pendingInvitations().first().toMap().value("role").toString(), "viewer");
+        emit launched.client->invitationUnavailable("inbox.m-shared.stable-id");
+        QCOMPARE(launched.coordinator->pendingInvitations().size(), 1);
+        emit launched.client->invitationUnavailable("new-code");
+        QVERIFY(launched.coordinator->pendingInvitations().isEmpty());
+        QVERIFY(launched.coordinator->unreadSharedMaps().isEmpty());
+        launched.transport->shareMapEvent(invitation);
+        QCOMPARE(launched.coordinator->pendingInvitations().size(), 1);
+        launched.transport->shareMapEvent({{"type", "ready"}, {"invitationIds", QJsonArray{}}});
+        QVERIFY(launched.coordinator->pendingInvitations().isEmpty());
+        QVERIFY(launched.coordinator->unreadSharedMaps().isEmpty());
+    }
+
+    void expiringInvitationsDisappearWhileTheAppStaysOpen() {
+        Harness h; QVERIFY(h.setup());
+        const auto restore = qScopeGuard([&] { h.restore(); });
+        QVERIFY(h.coordinator->chooseServer("https://inbox.example/" + QUuid::createUuid().toString(QUuid::WithoutBraces)));
+        h.coordinator->signIn("ada", "secret");
+        QJsonObject event{{"type", "map_invitation"}, {"mapId", "m-shared"},
+                          {"name", "Design"}, {"role", "viewer"}, {"token", "code"},
+                          {"invitationId", "ending"}, {"expiresAt", QDateTime::currentSecsSinceEpoch() - 10}};
+        h.transport->shareMapEvent(event);
+        QVERIFY(h.coordinator->pendingInvitations().isEmpty());
+        event["expiresAt"] = QDateTime::currentSecsSinceEpoch() + 2;
+        h.transport->shareMapEvent(event);
+        QCOMPARE(h.coordinator->pendingInvitations().size(), 1);
+        QTRY_VERIFY_WITH_TIMEOUT(h.coordinator->pendingInvitations().isEmpty(), 4000);
+        QVERIFY(h.coordinator->unreadSharedMaps().isEmpty());
+    }
+
+    void pendingInvitationsFollowTheAccountAcrossWindows() {
+        Harness document, welcome, other;
+        QVERIFY(document.setup());
+        const auto restore = qScopeGuard([&] { document.restore(); });
+        const auto server = "https://inbox.example/" + QUuid::createUuid().toString(QUuid::WithoutBraces);
+        QVERIFY(document.coordinator->chooseServer(server));
+        document.coordinator->signIn("ada", "secret");
+        const QJsonObject event{{"type", "map_invitation"}, {"mapId", "m-shared"},
+                                {"name", "Design"}, {"role", "editor"}, {"token", "window-code"}};
+        document.transport->shareMapEvent(event);
+        QVERIFY(welcome.setup());
+        welcome.coordinator->signIn("ada", "secret");
+        QCOMPARE(welcome.coordinator->pendingInvitations(), document.coordinator->pendingInvitations());
+        QCOMPARE(welcome.coordinator->unreadSharedMaps().size(), 1);
+        QVERIFY(other.setup());
+        other.client->fakeAccount = "another-account";
+        other.coordinator->signIn("other", "secret");
+        QVERIFY(other.coordinator->pendingInvitations().isEmpty());
+        welcome.coordinator->clearSharedMapNotification("m-shared");
+        document.transport->shareMapEvent(event); // Duplicate delivery to the second socket.
+        QVERIFY(document.coordinator->unreadSharedMaps().isEmpty());
+        QCOMPARE(document.coordinator->pendingInvitations().size(), 1);
+        document.client->fakeMaps = {QVariantMap{{"id", "m-shared"}, {"name", "Design"}, {"role", "editor"}}};
+        welcome.coordinator->acceptInvitation("window-code");
+        QVERIFY(document.coordinator->pendingInvitations().isEmpty());
+        QVERIFY(welcome.coordinator->pendingInvitations().isEmpty());
+        QVERIFY(other.coordinator->pendingInvitations().isEmpty());
+        QVERIFY(document.coordinator->unreadSharedMaps().isEmpty());
+    }
+
+    void disconnectClearsPresenceAndShowsOfflineUntilJoinedAgain() {
+        Harness h; QVERIFY(h.setup());
+        h.coordinator->signIn("ada", "secret");
+        h.coordinator->shareCurrentMap();
+        h.transport->emitJoined();
+        h.transport->presence({QString("Sam")});
+        QCOMPARE(h.coordinator->shareStatus(), "Live");
+        h.transport->online = false;
+        h.transport->connectedChanged();
+        QVERIFY(h.coordinator->presence().isEmpty());
+        QVERIFY(h.coordinator->shareStatus().startsWith("Offline"));
+        h.transport->online = true;
+        h.transport->connectedChanged();
+        QCOMPARE(h.coordinator->shareStatus(), "Connecting");
+        h.transport->emitJoined();
+        QCOMPARE(h.coordinator->shareStatus(), "Live");
+        h.restore();
+    }
+
+    void invalidHandshakeNeverClaimsToBeSaved() {
+        Harness h; QVERIFY(h.setup());
+        QVERIFY(h.loadDocument("local.omm"));
+        h.coordinator->signIn("ada", "secret");
+        h.coordinator->shareCurrentMap();
+        const auto local = h.engine.documentBytes();
+        h.transport->liveMessage({{"type", "hello"}, {"protocol", 2}, {"epoch", "invalid"}, {"state", "e30="}});
+        h.transport->emitJoined();
+        QCOMPARE(h.coordinator->shareStatus(), "Invalid shared document");
+        QCOMPARE(h.engine.documentBytes(), local);
+        h.restore();
+    }
+
+    void accessRemovalKeepsLocalChangesAndStopsSubmitting() {
+        Harness h; QVERIFY(h.setup());
+        QVERIFY(h.loadDocument("local.omm"));
+        h.coordinator->signIn("ada", "secret");
+        h.coordinator->shareCurrentMap();
+        h.transport->emitJoined();
+        QVERIFY(h.engine.setText(1, "Local draft"));
+        const auto local = h.engine.documentBytes();
+        h.transport->reject("access_revoked");
+        h.transport->connectedChanged();
+        QVERIFY(h.coordinator->shareStatus().startsWith("Access removed"));
+        QVERIFY(!h.coordinator->canInvite());
+        QVERIFY(h.coordinator->accessRemoved());
+        QVERIFY(h.engine.viewOnly());
+        QVERIFY(!h.engine.setText(1, "Not mine to change"));
+        QCOMPARE(h.engine.documentBytes(), local);
+        QCOMPARE(h.transport->submitCount, 0);
+        QVERIFY(h.coordinator->disconnectSharing());
+        QVERIFY(!h.engine.viewOnly());
+        QCOMPARE(h.engine.documentBytes(), local);
+        QVERIFY(h.engine.setText(1, "Separate copy"));
+        h.restore();
+    }
+
+    void failedOrCancelledOpenCanBeRetriedInTheSameEmptyWindow() {
+        Harness h; QVERIFY(h.setup());
+        Engine empty(nullptr, Engine::InitialContent::Blank);
+        QVERIFY(h.engine.loadDocumentBytes(empty.documentBytes(), {}));
+        h.coordinator->signIn("ada", "secret");
+        QSignalSpy failure(h.coordinator.data(), &ShareCoordinator::operationFailed);
+        QSignalSpy opened(h.coordinator.data(), &ShareCoordinator::sharedMapOpened);
+        h.coordinator->openSharedMap("retry");
+        QCOMPARE(h.coordinator->mapId(), "retry");
+        emit h.client->mapStateFailed("retry", "Couldn’t load the map.");
+        QCOMPARE(failure.size(), 1);
+        QVERIFY(h.coordinator->canReplaceCurrentDocument());
+        h.coordinator->openSharedMap("retry");
+        h.coordinator->cancelMapOpen();
+        h.coordinator->handleMapStateReadyForTest("retry", h.fixtureBytes(), 0);
+        QVERIFY(opened.isEmpty());
+        QVERIFY(h.coordinator->canReplaceCurrentDocument());
+        h.coordinator->openSharedMap("retry");
+        h.coordinator->handleMapStateReadyForTest("retry", h.fixtureBytes(), 0);
+        QCOMPARE(opened.size(), 1);
+        QCOMPARE(h.client->fetchedMaps.size(), 3);
+        h.coordinator->cancelMapOpen();
+        QCOMPARE(h.coordinator->mapId(), "retry");
+        h.restore();
+    }
+
+    void badServerChoiceKeepsTheCurrentMapAndServer() {
+        Harness h; QVERIFY(h.setup());
+        h.coordinator->signIn("ada", "secret");
+        h.coordinator->shareCurrentMap();
+        const QString map = h.coordinator->mapId();
+        const QString server = h.coordinator->serverUrl();
+        for (const auto &url : {"", "https://", "ftp://example.org", "not a host", "https://user@host", "https://host/?x"}) {
+            QVERIFY(!h.coordinator->chooseServer(url));
+            QCOMPARE(h.coordinator->mapId(), map);
+            QCOMPARE(h.coordinator->serverUrl(), server);
+        }
         h.restore();
     }
 

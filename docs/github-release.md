@@ -18,7 +18,21 @@ At least one architecture must exist for each selected platform. All available m
 
 The remote Windows and Omarchy build scripts leave output on their build machines. Copy the installers to the default folders before publishing, or provide `--windows-dir`, `--omarchy-dir`, and `--macos-dir`. The macOS override must contain the version/architecture/timestamp hierarchy. Windows and Omarchy overrides point directly to the directory containing their installers. Paths with spaces should be quoted.
 
-Only installer files and optional package signatures are selected. App bundles, logs, test screenshots, source archives, and older versions are excluded. The public JSON records filenames, sizes, hashes, architectures and available signing metadata, with no local filesystem paths. Windows and Omarchy hashes are computed from the staged files; their build scripts do not provide a comparable macOS-style manifest, so check their build provenance before staging them.
+By default the publisher selects desktop installers and optional package signatures. App bundles, logs, test screenshots, source archives, and older desktop versions are excluded. The public JSON records filenames, sizes, hashes, architectures and available signing metadata, with no local filesystem paths. Check build provenance before staging.
+
+### Include the standalone sharing server
+
+Build [Mindarchy Share](../backend/README.md) from the exact release commit. The server filenames are stable across releases, so use a fresh output directory for each version. The following example previews an Omarchy release with both optional Linux server downloads.
+
+```sh
+version=0.1.16
+servers="dist/share-server/$version"
+python3 backend/package.py --output-dir "$servers"
+python3 scripts/release-github.py --version "$version" --platforms omarchy \
+  --share-server-dir "$servers" --dry-run
+```
+
+With `--share-server-dir`, the publisher requires both the `amd64` and `arm64` archives and their matching `.sha256` files. It checks each digest and filename, lists them in the release manifest and includes them in the verified upload. Keep the same option when creating, resuming or publishing the draft. The desktop packages stay independent of the server.
 
 ## Preview locally
 

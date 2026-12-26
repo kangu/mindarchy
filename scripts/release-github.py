@@ -26,7 +26,7 @@ def sha256(path):
     return digest.hexdigest()
 
 
-def collect(version, platforms, directories):
+def collect(version, platforms, directories, share_server_dir=None):
     assets = []
 
     def add(path, platform, arch, expected=None, **metadata):
@@ -84,6 +84,20 @@ def collect(version, platforms, directories):
         if len(assets) == before:
             raise ReleaseError(f'No {platform} installers for {version} in {directory}. '
                                'Copy the completed build here or choose an explicit --platforms subset.')
+    if share_server_dir is not None:
+        # Ship the two standalone releases beside the desktop packages. Never
+        # include a local configuration or backup from the output directory.
+        for arch in ('amd64', 'arm64'):
+            archive = share_server_dir / f'mindarchy-share-linux-{arch}.tar.gz'
+            checksum = archive.with_name(archive.name + '.sha256')
+            if archive.is_symlink() or checksum.is_symlink() or not checksum.is_file():
+                raise ReleaseError(f'Expected a standalone archive and checksum for {arch} in {share_server_dir}')
+            line = checksum.read_text(encoding='ascii').strip()
+            match = re.fullmatch(r'([0-9a-f]{64})  ' + re.escape(archive.name), line)
+            if not match:
+                raise ReleaseError(f'Invalid server checksum entry in {checksum}')
+            add(archive, 'share-server', arch, expected=match[1])
+            add(checksum, 'share-server', arch)
     return sorted(assets, key=lambda item: item['path'].name)
 
 
@@ -213,12 +227,16 @@ def release_notes(version, repo, assets, extra=''):
     lines.extend(['## Downloads', '', '| Platform | Architecture | Download |', '| --- | --- | --- |'])
     for asset in assets:
         name = asset['path'].name
-        if not name.endswith('.sig'):
-            lines.append(f"| {asset['platform']} | {asset['architecture']} | [{name}](https://github.com/{repo}/releases/download/v{version}/{name}) |")
+        if not name.endswith(('.sig', '.sha256')):
+            platform = 'Mindarchy Share (Linux)' if asset['platform'] == 'share-server' else asset['platform']
+            lines.append(f"| {platform} | {asset['architecture']} | [{name}](https://github.com/{repo}/releases/download/v{version}/{name}) |")
     lines.extend(['', '## Installation', ''])
     platforms = {a['platform'] for a in assets}
     if 'omarchy' in platforms:
-        lines.append('- Omarchy: install the matching package with `sudo pacman -U <downloaded-package.pkg.tar.zst>`.')
+        lines.append('- On Omarchy, install the matching desktop package with `sudo pacman -U <downloaded-package.pkg.tar.zst>`.')
+    if 'share-server' in platforms:
+        lines.append(f'- To host Mindarchy Share, follow the [server setup guide](https://github.com/{repo}/blob/v{version}/backend/selfhost/README.md). '
+                     'Each Linux archive includes Lite (SQLite) and Full (CouchDB).')
     if 'macos' in platforms:
         lines.append('- macOS: use either the PKG installer or the DMG; you do not need both.')
         for arch in sorted({a['architecture'] for a in assets if a['platform'] == 'macos'}):
@@ -229,9 +247,10 @@ def release_notes(version, repo, assets, extra=''):
             lines.append('- macOS may require approval in System Settings → Privacy & Security for builds that are not signed and notarized.')
     if 'windows' in platforms:
         lines.append('- Windows: run the x64 setup EXE. Signing status is not recorded by the current Windows build script.')
-    lines.extend(['', '## Checksums', '', 'SHA256SUMS covers every installer and optional package signature. '
-                  'Verify with `sha256sum -c SHA256SUMS` on Linux or `shasum -a 256 -c SHA256SUMS` on macOS '
-                  '(download the listed assets first). On Windows, compare `Get-FileHash <installer> -Algorithm SHA256` '
+    lines.extend(['', '## Checksums', '', 'Download `SHA256SUMS` alongside your chosen files. '
+                  'Verify them with `sha256sum --check --ignore-missing SHA256SUMS` on Linux or '
+                  '`shasum -a 256 -c SHA256SUMS` on macOS (download all listed assets first on macOS). '
+                  'On Windows, compare `Get-FileHash <installer> -Algorithm SHA256` '
                   'with the corresponding entry.', ''])
     return '\n'.join(lines)
 
@@ -243,6 +262,7 @@ def main(argv=None):
     parser.add_argument('--platforms', default=','.join(PLATFORMS), help='Comma-separated required platforms: macos,windows,omarchy')
     for platform, default in [('macos', ROOT / 'dist/macos'), ('windows', ROOT / 'artifacts/windows'), ('omarchy', ROOT / 'artifacts/omarchy')]:
         parser.add_argument(f'--{platform}-dir', type=Path, default=default)
+    parser.add_argument('--share-server-dir', type=Path, help='Also include both Linux server archives and their checksums')
     parser.add_argument('--notes-file', type=Path, help='Markdown changes to prepend to generated download/installation notes')
     parser.add_argument('--dry-run', action='store_true', help='Validate and show the release without GitHub access')
     parser.add_argument('--prerelease', action='store_true', help='Mark as a preview/pre-release')
@@ -258,7 +278,7 @@ def main(argv=None):
     if not platforms or any(p not in PLATFORMS for p in platforms):
         parser.error('--platforms must contain macos, windows and/or omarchy, separated by commas')
     try:
-        assets = collect(args.version, platforms, {p: getattr(args, f'{p}_dir') for p in PLATFORMS})
+        assets = collect(args.version, platforms, {p: getattr(args, f'{p}_dir') for p in PLATFORMS}, args.share_server_dir)
         notes = release_notes(args.version, args.repo, assets,
                               args.notes_file.read_text(encoding='utf-8') if args.notes_file else '')
         commit = resolve_commit(args.tag_commit)

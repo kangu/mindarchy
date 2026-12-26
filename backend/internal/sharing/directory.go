@@ -102,20 +102,13 @@ func (s *Service) Members(account protocol.AccountID, id protocol.MapID) ([]Memb
 		name, _ := s.AccountName(member)
 		members = append(members, Member{AccountID: member, Name: name, Role: role})
 	}
-	now := time.Now()
-	s.mu.RLock()
-	pending := map[protocol.AccountID]string{}
-	for _, invite := range s.invites {
-		if invite.MapID == id && now.Before(invite.Expires) {
-			if _, accepted := entry.ACL[invite.Account]; !accepted {
-				pending[invite.Account] = invite.Role
-			}
+	now := time.Now().Unix()
+	for member, invite := range entry.head.PendingInvitations {
+		if invite.ExpiresAt <= now || entry.ACL[member] != "" {
+			continue
 		}
-	}
-	s.mu.RUnlock()
-	for member, role := range pending {
 		name, _ := s.AccountName(member)
-		members = append(members, Member{AccountID: member, Name: name, Role: role, Pending: true})
+		members = append(members, Member{AccountID: member, Name: name, Role: invite.Role, Pending: true})
 	}
 	rank := map[string]int{"owner": 0, "editor": 1, "viewer": 2}
 	sort.Slice(members, func(i, j int) bool {

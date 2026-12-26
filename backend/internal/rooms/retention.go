@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"mindarchy/backend/internal/couch"
 	"mindarchy/backend/internal/protocol"
+	"mindarchy/backend/internal/storage"
 )
 
 type garbagePlan struct {
@@ -37,7 +37,7 @@ func (m *Manager) Checkpoint(ctx context.Context, id protocol.MapID, keep int, g
 	if err != nil {
 		return 0, err
 	}
-	var boundary couch.Batch
+	var boundary storage.Batch
 	garbage := []string{}
 	seen := map[string]bool{}
 	count := 0
@@ -50,7 +50,7 @@ func (m *Manager) Checkpoint(ctx context.Context, id protocol.MapID, keep int, g
 		if err != nil {
 			return 0, err
 		}
-		var batch couch.Batch
+		var batch storage.Batch
 		if err := json.Unmarshal(payload, &batch); err != nil {
 			return 0, err
 		}

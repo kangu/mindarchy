@@ -1,5 +1,7 @@
 import QtQuick
+import "inset" as Inset
 import QtQuick.Controls
+import QtQuick.Controls.impl as Impl
 import QtQuick.Layouts
 import Mindarchy 1.0
 
@@ -49,11 +51,7 @@ Popup {
         selectedLabel = ""
         for (var week of month.weeks || []) if (week.monday === selectedMonday) selectedLabel = week.label
     }
-    background: Rectangle {
-        radius: 10
-        color: dialog.parent && dialog.parent.Window.window ? dialog.parent.Window.window.palette.window : (ShellTheme.colors["#172129"] || "#172129")
-        border.color: (ShellTheme.colors["#34434c"] || "#34434c")
-    }
+    background: Inset.Surface {}
     contentItem: Column {
         spacing: 6
         Repeater {
@@ -76,7 +74,7 @@ Popup {
                     id: body
                     width: parent.width
                     spacing: 6
-                    Button {
+                    Inset.Button {
                         id: option
                         objectName: modelData.id === "weekly-tasks" ? "nodeTemplateChoice" : "templateOption-" + modelData.id
                         width: parent.width
@@ -88,23 +86,14 @@ Popup {
                         Accessible.description: modelData.description || ""
                         checked: dialog.chosenId === modelData.id
                         onClicked: dialog.chooseTemplate(modelData.id)
-                        background: Rectangle {
-                            radius: 7
-                            color: option.down ? (ShellTheme.colors["#35505a"] || "#35505a")
-                                : option.checked ? (ShellTheme.colors["#29463f"] || "#29463f")
-                                : option.hovered || option.activeFocus ? (ShellTheme.colors["#2a3d48"] || "#2a3d48")
-                                : (ShellTheme.colors["#22313b"] || "#22313b")
-                            border.width: option.checked || option.activeFocus ? 1 : 0
-                            border.color: dialog.accent
-                        }
+                        flat: true
+                        horizontalPadding: 10
+                        icon.source: "qrc:/qml/icons/" + (row.modelData.icon || "calendar-week") + ".svg"
+                        text: row.modelData.name
                         contentItem: RowLayout {
                             spacing: 10
-                            Image {
-                                source: "qrc:/qml/icons/" + (row.modelData.icon || "calendar-week") + ".svg"
-                                sourceSize: Qt.size(18, 18)
-                                Layout.preferredWidth: 18; Layout.preferredHeight: 18
-                            }
-                            Label { text: row.modelData.name; color: dialog.ink; font.pixelSize: 13; elide: Text.ElideRight; Layout.fillWidth: true }
+                            Impl.ColorImage { source: option.icon.source; sourceSize: Qt.size(18,18); color: option.labelColor }
+                            Label { text: option.text; font: option.font; color: option.labelColor; elide: Text.ElideRight; Layout.fillWidth: true }
                         }
                     }
                     Item {
@@ -122,18 +111,18 @@ Popup {
                             Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: (ShellTheme.colors["#2a3943"] || "#2a3943") }
                             RowLayout {
                                 Layout.fillWidth: true
-                                ToolButton {
+                                Inset.ToolButton {
                                     icon.source: "qrc:/qml/icons/chevron-left.svg"; icon.color: dialog.ink; icon.width: 16; icon.height: 16
                                     Accessible.name: "Previous month"; onClicked: dialog.moveMonth(-1)
                                     display: AbstractButton.IconOnly
                                 }
                                 Label { text: dialog.month.title || ""; font.bold: true; color: dialog.ink; Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter }
-                                ToolButton {
+                                Inset.ToolButton {
                                     icon.source: "qrc:/qml/icons/chevron-right.svg"; icon.color: dialog.ink; icon.width: 16; icon.height: 16
                                     Accessible.name: "Next month"; onClicked: dialog.moveMonth(1)
                                     display: AbstractButton.IconOnly
                                 }
-                                Button {
+                                Inset.Button {
                                     text: "Today"; implicitHeight: 28
                                     onClicked: {
                                         dialog.month = controller.templateCalendar("")
@@ -156,7 +145,7 @@ Popup {
                                 Layout.fillWidth: true; spacing: 3
                                 Repeater {
                                     model: dialog.month.weeks || []
-                                    delegate: Button {
+                                    delegate: Inset.Button {
                                         id: weekRow
                                         objectName: "templateWeek_" + modelData.monday
                                         required property var modelData
@@ -167,10 +156,8 @@ Popup {
                                         Accessible.role: Accessible.RadioButton
                                         Accessible.checked: dialog.selectedMonday === modelData.monday
                                         onClicked: { dialog.selectedMonday = modelData.monday; dialog.selectedLabel = modelData.label }
-                                        background: Rectangle {
-                                            radius: 6; color: dialog.accent
-                                            opacity: dialog.selectedMonday === weekRow.modelData.monday ? 0.2 : weekRow.hovered || weekRow.activeFocus ? 0.08 : 0
-                                        }
+                                        flat: true; checked: dialog.selectedMonday === modelData.monday
+                                        horizontalPadding: 0; verticalPadding: 0
                                         contentItem: Row {
                                             Label {
                                                 width: weekRow.width / 8; height: 32; text: weekRow.modelData.number
@@ -196,8 +183,8 @@ Popup {
                             RowLayout {
                                 Layout.fillWidth: true
                                 Item { Layout.fillWidth: true }
-                                Button { text: "Cancel"; implicitHeight: 32; onClicked: dialog.close() }
-                                Button {
+                                Inset.Button { text: "Cancel"; implicitHeight: 32; onClicked: dialog.close() }
+                                Inset.Button {
                                     objectName: "addNodeTemplate"; text: "Add template"; highlighted: true; implicitHeight: 32
                                     enabled: dialog.selectedMonday.length > 0 && controller.selection.length === 1
                                     onClicked: {

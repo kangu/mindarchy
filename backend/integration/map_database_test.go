@@ -96,8 +96,18 @@ func TestRealCouchDBSeparateMapDatabases(t *testing.T) {
 		t.Fatal(err)
 	}
 	acceptService := sharing.NewPersistentService(couch.NewMapStore(base, catalog, user, password))
+	pending, err := acceptService.PendingInvitations(ctx, "acct_guest")
+	if err != nil || len(pending) != 1 || pending[0].MapID != a.ID || pending[0].Role != "editor" || pending[0].Token == token {
+		t.Fatalf("restarted inbox: %+v %v", pending, err)
+	}
+	if page, _, err := fresh.ListAccountMaps(ctx, "acct_guest", "", 10); err != nil || len(page) != 0 {
+		t.Fatalf("pending invitation leaked map access: %+v %v", page, err)
+	}
 	if _, err := acceptService.Accept("acct_guest", token); err != nil {
 		t.Fatal(err)
+	}
+	if pending, err := acceptService.PendingInvitations(ctx, "acct_guest"); err != nil || len(pending) != 0 {
+		t.Fatalf("consumed invitation was replayed: %+v %v", pending, err)
 	}
 	page, _, err := fresh.ListAccountMaps(ctx, "acct_guest", "", 10)
 	if err != nil || len(page) != 1 || page[0].ID != a.ID {
@@ -113,6 +123,9 @@ func TestRealCouchDBSeparateMapDatabases(t *testing.T) {
 	if err != nil || len(page) != 0 {
 		t.Fatalf("revoked map listed: %+v %v", page, err)
 	}
+	if _, err := acceptService.Accept("acct_guest", pending[0].Token); err == nil {
+		t.Fatal("consumed invitation restored revoked access")
+	}
 	// A legacy map still loads from the catalog, alongside newly isolated maps.
 	legacy := sharing.NewPersistentService(couch.NewStore(base, catalog, user, password))
 	old := legacy.Create("acct_owner", liveSnapshot(), "Legacy")
@@ -120,6 +133,16 @@ func TestRealCouchDBSeparateMapDatabases(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := fresh.LoadHead(ctx, old.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := legacy.Invite("acct_owner", old.ID, "acct_guest", "viewer"); err != nil {
+		t.Fatal(err)
+	}
+	pending, err = acceptService.PendingInvitations(ctx, "acct_guest")
+	if err != nil || len(pending) != 1 || pending[0].MapID != old.ID {
+		t.Fatalf("legacy catalog inbox: %+v %v", pending, err)
+	}
+	if _, err := acceptService.Accept("acct_guest", pending[0].Token); err != nil {
 		t.Fatal(err)
 	}
 	// Page through the mixed catalog, validating no map disappears at boundaries.

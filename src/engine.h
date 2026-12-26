@@ -41,7 +41,7 @@ class Engine : public QObject {
     Q_PROPERTY(bool selectedHasImage READ selectedHasImage NOTIFY changed)
     Q_PROPERTY(QString selectedImagePlacement READ selectedImagePlacement NOTIFY changed)
     Q_PROPERTY(QVariantList tabShortcutHelp READ tabShortcutHelp CONSTANT)
-    Q_PROPERTY(QString documentName READ documentName NOTIFY changed)
+    Q_PROPERTY(QString documentName READ documentName NOTIFY documentNameChanged)
     Q_PROPERTY(bool edited READ edited NOTIFY changed)
     Q_PROPERTY(QString layout READ layout WRITE setLayout NOTIFY changed)
     Q_PROPERTY(QString spacing READ spacing WRITE setSpacing NOTIFY changed)
@@ -67,6 +67,7 @@ class Engine : public QObject {
     Q_PROPERTY(int nodeCount READ nodeCount NOTIFY changed)
     Q_PROPERTY(int visibleCount READ visibleCount NOTIFY changed)
     Q_PROPERTY(double layoutMs READ layoutMs NOTIFY changed)
+    Q_PROPERTY(bool viewOnly READ viewOnly NOTIFY changed)
     Q_PROPERTY(bool canUndo READ canUndo NOTIFY changed)
     Q_PROPERTY(bool canRedo READ canRedo NOTIFY changed)
     Q_PROPERTY(QString error READ error NOTIFY changed)
@@ -140,12 +141,17 @@ class Engine : public QObject {
     int selectedTaskChildren() const { return m_nodes.value(m_selected).taskChildren; }
     int selectedCompletedTasks() const { return m_nodes.value(m_selected).completedTaskChildren; }
     bool selectedChecked() const { return m_nodes.value(m_selected).checked; }
-    bool selectedFolded() const { return m_nodes.value(m_selected).folded; }
+    bool isFolded(const MapNode &node) const {
+        return m_viewOnly ? m_viewFolds.value(node.syncId, node.folded) : node.folded;
+    }
+    bool selectedFolded() const { return isFolded(m_nodes.value(m_selected)); }
     int nodeCount() const { return m_nodes.size(); }
     int visibleCount() const { return m_visible.size(); }
     double layoutMs() const { return m_layoutMs; }
-    bool canUndo() const { return !m_undo.isEmpty(); }
-    bool canRedo() const { return !m_redo.isEmpty(); }
+    bool viewOnly() const { return m_viewOnly; }
+    void setViewOnly(bool value);
+    bool canUndo() const { return !m_viewOnly && !m_undo.isEmpty(); }
+    bool canRedo() const { return !m_viewOnly && !m_redo.isEmpty(); }
     QString error() const { return m_error; }
     QVector<QPair<int, int>> connections() const { return m_connections; }
     int connectionCount() const { return m_connections.size(); }
@@ -201,11 +207,13 @@ class Engine : public QObject {
     Q_INVOKABLE void moveManual(int id, double dx, double dy);
     Q_INVOKABLE bool hasUnsavedChanges() const;
     QString documentName() const;
+    void setSharedDocumentName(const QString &name);
     bool edited() const;
     Q_INVOKABLE QString documentPath() const { return m_documentPath; }
     QByteArray documentBytes(QString destination = {}) const;
     bool loadDocumentBytes(const QByteArray &bytes, const QString &path);
     bool applyRemoteDocumentBytes(const QByteArray &bytes, const std::function<QByteArray(const QByteArray &)> &rebaseHistory);
+    void acknowledgeSharedSave();
     bool applyHandoffEvent(const mindarchy::HandoffEvent &event, QString *error = nullptr);
     int handoffSessionRoot(const QString &sessionId) const;
     int handoffNodeId(const QString &sessionId, const QString &nodeKey) const;
@@ -227,6 +235,7 @@ class Engine : public QObject {
     bool openRecovery(const QString &path, QVariantMap *ui = nullptr);
   signals:
     void clipboardMessage(QString text);
+    void documentNameChanged();
     void documentSaved();
     void documentOpening();
     void documentOpened();
@@ -271,9 +280,11 @@ class Engine : public QObject {
     mutable quint64 m_checkedRevision = ~quint64(0);
     mutable bool m_edited = false;
     QString m_documentPath;
+    QString m_sharedDocumentName;
     QString m_recentDirectory;
     State state() const;
     bool restore(const State &state);
+    [[nodiscard]] bool beginLocalEdit();
     void checkpoint();
     void rememberEdit();
     bool rebuild();
@@ -297,6 +308,8 @@ class Engine : public QObject {
     QVector<QPair<int, int>> m_connections;
     QVector<int> m_visible;
     QRectF m_bounds;
+    bool m_viewOnly = false;
+    QHash<QString, bool> m_viewFolds;
     QString m_layout = "Horizontal", m_spacing = "Standard", m_branchStyle = "Rounded", m_error;
     QString m_themeId = "lab";
     bool m_manual = false;

@@ -12,6 +12,8 @@ private slots:
         QSettings::setDefaultFormat(QSettings::IniFormat);
         const QString path = qEnvironmentVariable("MINDARCHY_SETTINGS_TEST_PATH", settingsDirectory.path());
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, path);
+        QScopedPointer<QSettings> settings(AppIdentity::windowSettings());
+        QCOMPARE(QFileInfo(settings->fileName()).absoluteDir().absolutePath(), QDir(path).filePath("Mindarchy"));
     }
     void serverChoiceSurvivesProcessRestart() {
         const QString expected = "https://custom.example";

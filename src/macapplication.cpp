@@ -80,6 +80,7 @@ public:
         std::unique_ptr<QSettings> defaults(AppIdentity::windowSettings());
         bool individualChanged=false, defaultsChanged=false;
         for(const auto &key:groupSettings.allKeys()) {
+            if(!AppIdentity::isWindowPlacementKey(key)) continue;
             const auto value=groupSettings.value(key);
             if(individual.value(key)!=value) { individual.setValue(key,value); individualChanged=true; }
             if(defaults->value(key)!=value) { defaults->setValue(key,value); defaultsChanged=true; }
@@ -130,6 +131,7 @@ public:
                 std::unique_ptr<QSettings> defaults(AppIdentity::windowSettings());
                 QSettings individual(placementFile,QSettings::IniFormat);
                 for(const auto &key:defaults->allKeys()) {
+                    if(!AppIdentity::isWindowPlacementKey(key)) continue;
                     // A new window must join the compositor's tiling layout like
                     // any other client, so on Wayland it never inherits the last
                     // window's rectangle or floating state.
@@ -144,6 +146,7 @@ public:
         installWindowsDialogs(&engine,window,workspace);
 #endif
         connect(&engine,&Engine::changed,this,[this] { session->setDocument(engine.documentPath()); application->updateTabs(); });
+        connect(&engine,&Engine::documentNameChanged,this,[this] { application->updateTabs(); });
         connect(application->m_handoffServer.get(), &mindarchy::HandoffServer::updateAccepted, this,
             [this](Engine *target, int rootNodeId, int newestNodeId, const QString &title) {
                 if (target != &engine || !workspace) return;
@@ -473,8 +476,11 @@ void MacApplication::openSharedMap(const QString &serverUrl, const QString &mapI
         guardedTarget->window->setProperty("welcomeErrorText", message);
         pending->deleteLater();
     });
-    share->chooseServer(serverUrl);
-    share->joinSharedMap(mapId);
+    if (!share->joinSharedMapOnServer(serverUrl, mapId)) {
+        target->window->setProperty("sharedMapOpenPending", QVariant::fromValue<QObject *>(nullptr));
+        target->window->setProperty("welcomeErrorText", QStringLiteral("Couldn’t open this map. Check the sharing server address."));
+        delete pending;
+    }
 }
 void MacApplication::workspaceClosed() {
     for(auto *document:m_documents) if(document->workspace==sender()) {
@@ -795,7 +801,7 @@ bool MacApplication::eventFilter(QObject *object,QEvent *event) {
     auto *key=static_cast<QKeyEvent *>(event);
     auto *host=qobject_cast<QQuickWindow *>(object);
     if(!host) if(auto *item=qobject_cast<QQuickItem *>(object)) host=item->window();
-    if(host && host==activeWindow() && host->property("welcomeVisible").toBool() &&
+    if(host && host==activeWindow() && host->property("welcomeVisible").toBool() && !host->property("modalInteraction").toBool() &&
        host->property("welcomeReturnDocumentId").toLongLong()>0 && key->key()==Qt::Key_Escape &&
        key->modifiers()==Qt::NoModifier) {
         event->accept();

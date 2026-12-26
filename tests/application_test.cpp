@@ -5,6 +5,7 @@
 #include "tabshortcuts.h"
 #include "viewportstate.h"
 #include "sharecoordinator.h"
+#include "appidentity.h"
 #include <QQuickStyle>
 #include <QQmlContext>
 #include <QQuickWindow>
@@ -62,6 +63,28 @@ private slots:
         QVERIFY2(message.contains("disconnected"),qPrintable(message));
         if(original) QCOMPARE(original->nodes().value(1).text,QString("Keep my work"));
     }
+    void windowPlacementDoesNotRestoreAnOldSharingServer() {
+        QTemporaryDir directory;
+        QScopedPointer<QSettings> settings(AppIdentity::windowSettings());
+        settings->setValue("sharing/serverUrl", "https://first.example");
+        settings->sync();
+        {
+            MacApplication app(directory.path()); app.start({}, false);
+            auto *home = app.activeWindow(); QVERIFY(home);
+            QSettings snapshot(home->property("placementFile").toString(), QSettings::IniFormat);
+            QVERIFY(!snapshot.contains("sharing/serverUrl"));
+            // Older sessions copied all application settings into each window.
+            snapshot.setValue("sharing/serverUrl", "https://old.example");
+            snapshot.sync();
+            auto *share = qobject_cast<ShareCoordinator *>(home->property("sharingCoordinator").value<QObject *>());
+            QVERIFY(share && share->chooseServer("https://selected.example"));
+            app.tabAction("new");
+        }
+        settings->sync();
+        QCOMPARE(settings->value("sharing/serverUrl").toString(), "https://selected.example");
+        settings->remove("sharing/serverUrl");
+    }
+
     void sharedHistoryOpensIntoWelcomeWorkspaceWithoutChangingLocalDocument() {
         QTemporaryDir directory;
         Engine saved; const auto path=directory.filePath("Kept open.omm"); QVERIFY(saved.save(path));

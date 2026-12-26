@@ -1,9 +1,11 @@
 import QtQuick
+import "inset" as Inset
 import Mindarchy 1.0
 import QtQuick.Controls
 import QtQuick.Layouts
 
 Dialog {
+    background: Inset.Surface {}
     id: dialog; objectName: "dateEntryDialog"
     required property var controller
     required property var canvas
@@ -63,11 +65,11 @@ Dialog {
         Label { visible: controller.error.length>0 && controller.error !== dialog.errorAtOpen; text: controller.error; color: (ShellTheme.colors["#efaa96"] || "#efaa96"); wrapMode: Text.Wrap; Layout.fillWidth: true }
         RowLayout {
             Layout.fillWidth: true
-            Button { objectName: "dateEntryRemove"; text: "Remove"; visible: dialog.existing
+            Inset.Button { objectName: "dateEntryRemove"; destructive: true; text: "Remove"; visible: dialog.existing
                 onClicked: { if(controller.setDateEntry(dialog.nodeId,dialog.day,"")) dialog.close() } }
             Item { Layout.fillWidth: true }
-            Button { objectName: "dateEntryCancel"; text: dialog.confirmDiscard ? "Discard" : "Cancel"; onClicked: dialog.confirmDiscard ? dialog.close() : dialog.requestCancel() }
-            Button { objectName: "dateEntrySave"; text: "Save"; enabled: entry.text.trim().length>0; onClicked: dialog.saveEntry() }
+            Inset.Button { objectName: "dateEntryCancel"; destructive: dialog.confirmDiscard; text: dialog.confirmDiscard ? "Discard" : "Cancel"; onClicked: dialog.confirmDiscard ? dialog.close() : dialog.requestCancel() }
+            Inset.Button { objectName: "dateEntrySave"; highlighted: true; text: "Save"; enabled: entry.text.trim().length>0; onClicked: dialog.saveEntry() }
         }
     }
 }

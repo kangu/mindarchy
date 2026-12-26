@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"sync"
 	"testing"
@@ -28,6 +27,18 @@ func newMemCASStore() *memCASStore {
 }
 
 func (s *memCASStore) ListMapIDs(context.Context) ([]protocol.MapID, error) { return nil, nil }
+
+func (s *memCASStore) InvitationCandidates(_ context.Context, account protocol.AccountID, now int64) ([]protocol.MapID, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var ids []protocol.MapID
+	for id, head := range s.heads {
+		if head.PendingInvitations[account].ExpiresAt > now {
+			ids = append(ids, id)
+		}
+	}
+	return ids, nil
+}
 
 func (s *memCASStore) LoadHead(_ context.Context, id protocol.MapID) (protocol.Head, error) {
 	s.mu.Lock()
@@ -60,7 +71,7 @@ func (s *memCASStore) CompareAndSwapHead(_ context.Context, id protocol.MapID, e
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if head, ok := s.heads[id]; ok && head.Rev != expectedRev {
-		return protocol.Head{}, errors.New("conflict")
+		return protocol.Head{}, couch.ErrConflict
 	}
 	s.revs++
 	next.Rev = fmt.Sprintf("rev-%d", s.revs)

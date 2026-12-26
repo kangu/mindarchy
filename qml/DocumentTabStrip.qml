@@ -1,4 +1,5 @@
 import QtQuick
+import "inset" as Inset
 import QtQuick.Controls
 import QtQuick.Layouts
 import Mindarchy 1.0
@@ -12,7 +13,6 @@ Rectangle {
     property int keyboardIndex: 0
     readonly property bool overflowing: scroller.contentWidth > scroller.width
     readonly property color ink: ShellTheme.colors["#e0e9ee"] || "#e0e9ee"
-    readonly property color accent: ShellTheme.colors["#70d8c4"] || "#70d8c4"
     signal activateRequested(double documentId)
     signal closeRequested(double documentId)
     signal newRequested()
@@ -69,7 +69,7 @@ Rectangle {
             Repeater {
                 id: tabs
                 model: strip.model
-                delegate: Button {
+                delegate: Inset.Button {
                     id: tab
                     required property var modelData
                     required property int index
@@ -96,12 +96,10 @@ Rectangle {
                     Keys.onReturnPressed: strip.activateRequested(modelData.id)
                     Keys.onEnterPressed: strip.activateRequested(modelData.id)
                     background: Rectangle {
-                        color: tab.selected ? (ShellTheme.colors["#253540"] || "#253540")
-                            : pointer.containsMouse ? (ShellTheme.colors["#1e2c36"] || "#1e2c36") : strip.color
-                        border.width: tab.activeFocus ? 2 : tab.selected ? 1 : 0
-                        border.color: tab.activeFocus ? strip.accent : (ShellTheme.colors["#34434c"] || "#34434c")
-                        Rectangle { anchors.top: parent.top; anchors.left: parent.left; anchors.right: parent.right; height: 2; visible: tab.selected; color: strip.accent }
-                        Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; visible: !tab.selected; color: ShellTheme.colors["#34434c"] || "#34434c" }
+                        radius: Inset.Style.radius
+                        color: tab.selected ? Inset.Style.selected : pointer.containsMouse ? Inset.Style.hover : strip.color
+                        border.width: tab.visualFocus || tab.selected ? 1 : 0
+                        border.color: tab.visualFocus ? Inset.Style.focus : Inset.Style.line
                     }
                     contentItem: RowLayout {
                         spacing: 6
@@ -138,7 +136,7 @@ Rectangle {
                         }
                         onCanceled: dragging = false
                     }
-                    ToolButton {
+                    Inset.ToolButton {
                         id: closeButton
                         objectName: "close-document-tab-" + tab.modelData.id
                         anchors.right: parent.right; anchors.rightMargin: 3; anchors.verticalCenter: parent.verticalCenter
@@ -148,12 +146,11 @@ Rectangle {
                         onClicked: strip.closeRequested(tab.modelData.id)
                         Keys.onEscapePressed: strip.documentFocusRequested()
                         ToolTip.visible: hovered; ToolTip.delay: 500; ToolTip.text: "Close " + tab.modelData.title
-                        background: Rectangle { radius: 4; color: closeButton.hovered ? (ShellTheme.colors["#34434c"] || "#34434c") : "transparent"; border.width: closeButton.activeFocus ? 2 : 0; border.color: strip.accent }
                     }
-                    Menu {
+                    Inset.Menu {
                         id: tabMenu
-                        MenuItem { text: "Close Tab"; onTriggered: strip.closeRequested(tab.modelData.id) }
-                        MenuItem { text: "Move to New Window"; enabled: strip.count > 1; onTriggered: strip.detachRequested(tab.modelData.id) }
+                        Inset.MenuItem { text: "Close Tab"; onTriggered: strip.closeRequested(tab.modelData.id) }
+                        Inset.MenuItem { text: "Move to New Window"; enabled: strip.count > 1; onTriggered: strip.detachRequested(tab.modelData.id) }
                     }
                 }
             }
@@ -162,19 +159,19 @@ Rectangle {
     Row {
         id: controls
         anchors.right: parent.right; height: parent.height
-        ToolButton {
+        Inset.ToolButton {
             id: listButton; objectName: "documentTabListButton"
             width: visible ? 32 : 0; height: parent.height; visible: strip.overflowing
             text: "▾"; Accessible.name: "List open documents"
             ToolTip.visible: hovered; ToolTip.text: "List open documents"
             onClicked: documentList.popup()
-            Menu {
+            Inset.Menu {
                 id: documentList
                 Instantiator {
                     model: strip.model
-                    delegate: MenuItem {
+                    delegate: Inset.MenuItem {
                         required property var modelData
-                        text: modelData.title + (modelData.edited ? " — Modified" : "")
+                        text: modelData.title.replace(/&/g, "&&") + (modelData.edited ? " — Modified" : "")
                         checkable: true; checked: modelData.id === strip.activeDocumentId
                         onTriggered: strip.activateRequested(modelData.id)
                     }
@@ -183,7 +180,7 @@ Rectangle {
                 }
             }
         }
-        ToolButton {
+        Inset.ToolButton {
             objectName: "newTabButton"
             width: 36; height: parent.height; text: "+"
             Accessible.name: "New document tab"

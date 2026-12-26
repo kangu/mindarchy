@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Build the backend for Linux x86_64. On Linux, uses the native C toolchain;
-# on macOS, uses Zig as a CGO cross-compiler for the Automerge dependency.
+# Cross-build portable Linux x86_64 binaries with Go alone.
 set -euo pipefail
 
 backend_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -14,35 +13,9 @@ command -v go >/dev/null 2>&1 || { echo 'Go is required (see backend/go.mod for 
 staging_dir="$(mktemp -d "$output_dir/.build.XXXXXX")"
 trap 'rm -rf -- "$staging_dir"' EXIT
 
-host_os="$(uname -s)"
-host_arch="$(uname -m)"
-extra_ldflags=""
-if [[ -n "${MINDARCHY_LINUX_CC:-}" ]]; then
-    cc_command="$MINDARCHY_LINUX_CC"
-elif [[ "$host_os" == Linux && ( "$host_arch" == x86_64 || "$host_arch" == amd64 ) ]]; then
-    cc_command="$(command -v cc || command -v gcc || true)"
-    [[ -n "$cc_command" ]] || { echo 'A C compiler is required for the CGO Automerge dependency.' >&2; exit 1; }
-elif command -v zig >/dev/null 2>&1; then
-    zig_command="$(command -v zig)"
-    cc_command="$staging_dir/linux-x64-cc"
-    cat > "$cc_command" <<EOF
-#!/usr/bin/env sh
-exec "$zig_command" cc -target x86_64-linux-gnu "\$@"
-EOF
-    chmod +x "$cc_command"
-    # The pinned Automerge Rust archive uses GCC's unwinder symbols.
-    extra_ldflags='-lunwind'
-else
-    echo 'Cross-building Linux x64 from this host needs Zig (`brew install zig`) or MINDARCHY_LINUX_CC pointing to a Linux x64 cross-compiler.' >&2
-    exit 1
-fi
-
-printf 'Building Linux x64 backend with Go %s and CGO compiler %s\n' "$(go version | awk '{print $3}')" "$cc_command"
+printf 'Building Linux x64 backend with %s\n' "$(go version)"
 cd "$backend_dir"
-export GOOS=linux GOARCH=amd64 CGO_ENABLED=1 CC="$cc_command"
-if [[ -n "$extra_ldflags" ]]; then
-    export CGO_LDFLAGS="${CGO_LDFLAGS:+$CGO_LDFLAGS }$extra_ldflags"
-fi
+export GOOS=linux GOARCH=amd64 CGO_ENABLED=0
 go build -trimpath -ldflags='-s -w' -o "$staging_dir/mindarchy-server" ./cmd/mindarchy-server
 go build -trimpath -ldflags='-s -w' -o "$staging_dir/mindarchy-maintenance" ./cmd/mindarchy-maintenance
 

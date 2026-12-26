@@ -61,16 +61,14 @@ func newLiveHarness(t *testing.T, options ...httpapi.ServerOption) (*httptest.Se
 	store := newMemCASStore()
 	service := sharing.NewPersistentService(store)
 	sessions := &fakeCouchSessions{}
-	var production http.Handler
 	outer := http.NewServeMux()
 	outer.HandleFunc("/_session", sessions.handle)
-	outer.HandleFunc("/", func(w http.ResponseWriter, request *http.Request) { production.ServeHTTP(w, request) })
 	server := httptest.NewServer(outer)
 	t.Cleanup(server.Close)
 	service.SetAccountIDResolver(auth.AccountIDForName)
 	prod := httpapi.NewProductionServer(nil, nil, service, auth.NewCouchSession(server.URL), rooms.NewManager(store), options...)
 	t.Cleanup(prod.Close)
-	production = prod.Handler()
+	outer.Handle("/", prod.Handler())
 	return server, store, sessions, prod
 }
 

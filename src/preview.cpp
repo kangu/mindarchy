@@ -11,7 +11,7 @@ class PreviewText : public QTextDocument {
     QVariant loadResource(int, const QUrl &) override { return {}; }
 };
 }
-QImage renderMapPreview(const Engine &engine, QSize maximum) {
+QImage renderMapPreview(const Engine &engine, QSize maximum, qreal minimumStroke) {
     maximum = maximum.boundedTo(QSize(4096,4096)).expandedTo(QSize(32,32));
     const QRectF bounds = engine.bounds().adjusted(-32,-32,32,32);
     const qreal scale = std::min({2., maximum.width()/bounds.width(), maximum.height()/bounds.height()});
@@ -20,6 +20,15 @@ QImage renderMapPreview(const Engine &engine, QSize maximum) {
     QPainter painter(&image);
     painter.setRenderHints(QPainter::Antialiasing | QPainter::TextAntialiasing | QPainter::SmoothPixmapTransform);
     painter.scale(scale,scale); painter.translate(-bounds.topLeft());
+    // Keep fine strokes visible after a thumbnail is scaled down. Cap the
+    // adjustment in map coordinates so dense branches don't merge together.
+    const auto appearance = [&](int id) {
+        auto style = engine.appearance(id);
+        const auto width = std::min(qreal(14), minimumStroke / scale);
+        if (style.branchWidth > 0) style.branchWidth = std::max(style.branchWidth, width);
+        if (style.borderWidth > 0) style.borderWidth = std::max(style.borderWidth, width);
+        return style;
+    };
     const auto &nodes=engine.nodes();
     const bool vertical=engine.layout()=="Vertical", compact=engine.layout()=="Compact";
     QSet<int> visible(engine.visibleIds().begin(),engine.visibleIds().end());
@@ -42,7 +51,7 @@ QImage renderMapPreview(const Engine &engine, QSize maximum) {
     for(int id:engine.visibleIds()) {
         const auto &n=nodes[id]; if(!visible.contains(n.parent)) continue;
         const auto r=n.rect, parent=nodes[n.parent].rect;
-        const auto style=engine.appearance(id);
+        const auto style=appearance(id);
         QPointF a,b;
         if(vertical) { a={parent.center().x(),parent.bottom()}; b={r.center().x(),r.top()}; }
         else if(compact) { a={parent.left()+12,parent.bottom()}; b={r.left(),r.center().y()}; }
@@ -77,7 +86,7 @@ QImage renderMapPreview(const Engine &engine, QSize maximum) {
         painter.drawPolyline(MapDrawing::edgePath(nodes[link.first].rect.center(),nodes[link.second].rect.center(),false,false));
     }
     for(int id:engine.visibleIds()) {
-        const auto &n=nodes[id]; const auto r=n.rect; const auto style=engine.appearance(id);
+        const auto &n=nodes[id]; const auto r=n.rect; const auto style=appearance(id);
         painter.setPen(style.borderWidth>0 ? QPen(style.border,style.borderWidth,style.borderStyle) : QPen(Qt::NoPen));
         painter.setBrush(style.fill);
         if(style.shape==NodeShape::Underline) {

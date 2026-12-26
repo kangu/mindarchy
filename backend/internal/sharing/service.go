@@ -12,18 +12,13 @@ import (
 	"sync"
 	"time"
 
-	"mindarchy/backend/internal/couch"
 	"mindarchy/backend/internal/protocol"
+	"mindarchy/backend/internal/storage"
 )
 
-type Persistence interface {
-	LoadHead(context.Context, protocol.MapID) (protocol.Head, error)
-	GetImmutable(context.Context, string) ([]byte, error)
-	PutImmutable(context.Context, string, []byte) error
-	CompareAndSwapHead(context.Context, protocol.MapID, string, protocol.Head) (protocol.Head, error)
-}
+type Persistence = storage.Store
 
-var ErrNotFound = couch.ErrNotFound
+var ErrNotFound = storage.ErrNotFound
 var ErrForbidden = errors.New("forbidden")
 
 type Map struct {
@@ -36,6 +31,7 @@ type Map struct {
 }
 
 type invitation struct {
+	ID      string `json:"id,omitempty"`
 	MapID   protocol.MapID
 	Account protocol.AccountID
 	Role    string
@@ -71,8 +67,8 @@ func (s *Service) Create(owner protocol.AccountID, snapshot []byte, name string)
 }
 
 func (s *Service) PersistMap(entry Map) error {
-	store, ok := s.persistence.(Persistence)
-	if !ok {
+	store := s.persistence
+	if store == nil {
 		return nil
 	}
 	if initializer, ok := store.(interface {
@@ -141,7 +137,7 @@ func (s *Service) hydrateCurrent(id protocol.MapID) error {
 		if err != nil {
 			return fmt.Errorf("load current batch: %w", err)
 		}
-		var batch couch.Batch
+		var batch storage.Batch
 		if err := json.Unmarshal(payload, &batch); err != nil {
 			return err
 		}
@@ -155,13 +151,7 @@ func (s *Service) hydrateCurrent(id protocol.MapID) error {
 			return fmt.Errorf("load current snapshot: %w", err)
 		}
 	}
-	owner := protocol.AccountID("")
-	for account, role := range head.ACL {
-		if role == "owner" {
-			owner = account
-			break
-		}
-	}
+	owner := mapOwner(head)
 	if owner == "" {
 		return ErrNotFound
 	}
@@ -175,6 +165,7 @@ func (s *Service) hydrateCurrent(id protocol.MapID) error {
 	entry.Owner = owner
 	entry.ACL = head.ACL
 	entry.Snapshot = effective
+	entry.Name = nonEmpty(head.Name, string(id))
 	entry.head = head
 	return nil
 }
@@ -213,91 +204,6 @@ func (s *Service) resolveAccountID(account protocol.AccountID) protocol.AccountI
 		return resolver(string(account))
 	}
 	return account
-}
-
-func (s *Service) ResolveAccountID(account protocol.AccountID) protocol.AccountID {
-	return s.resolveAccountID(account)
-}
-
-func (s *Service) Invite(owner protocol.AccountID, id protocol.MapID, account protocol.AccountID, role string) (string, error) {
-	if role != "editor" && role != "viewer" {
-		return "", ErrForbidden
-	}
-	requested := account
-	account = s.resolveAccountID(account)
-	if !s.knownInvitee(requested, account) {
-		return "", ErrUnknownAccount
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	entry, ok := s.maps[id]
-	if !ok {
-		return "", ErrNotFound
-	}
-	if entry.ACL[owner] != "owner" {
-		return "", ErrForbidden
-	}
-	token := randomID() + randomID()
-	digest := sha256.Sum256([]byte(token))
-	s.invites[hex.EncodeToString(digest[:])] = invitation{MapID: id, Account: account, Role: role, Expires: time.Now().Add(7 * 24 * time.Hour)}
-	if store, ok := s.persistence.(Persistence); ok {
-		invite := s.invites[hex.EncodeToString(digest[:])]
-		payload, _ := json.Marshal(invite)
-		if err := store.PutImmutable(context.Background(), "invite:"+hex.EncodeToString(digest[:]), payload); err != nil {
-			return "", err
-		}
-	}
-	return token, nil
-}
-
-func (s *Service) Accept(account protocol.AccountID, token string) (Map, error) {
-	digest := sha256.Sum256([]byte(token))
-	key := hex.EncodeToString(digest[:])
-	s.mu.Lock()
-	invite, ok := s.invites[key]
-	if !ok {
-		if store, available := s.persistence.(Persistence); available {
-			if payload, err := store.GetImmutable(context.Background(), "invite:"+key); err == nil {
-				_ = json.Unmarshal(payload, &invite)
-				ok = invite.MapID != ""
-			}
-		}
-	}
-	s.mu.Unlock()
-	if !ok || time.Now().After(invite.Expires) || invite.Account != account {
-		return Map{}, ErrNotFound
-	}
-	if err := s.hydrateCurrent(invite.MapID); err != nil && !errors.Is(err, ErrNotFound) {
-		return Map{}, err
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	entry, ok := s.maps[invite.MapID]
-	if !ok {
-		return Map{}, ErrNotFound
-	}
-	if existing, exists := entry.ACL[account]; exists {
-		if existing == invite.Role {
-			return clone(*entry), nil
-		}
-	}
-	entry.ACL[account] = invite.Role
-	if store, available := s.persistence.(Persistence); available {
-		head, err := store.LoadHead(context.Background(), invite.MapID)
-		if err != nil {
-			return Map{}, err
-		}
-		acl := map[protocol.AccountID]string{}
-		for candidate, candidateRole := range entry.ACL {
-			acl[candidate] = candidateRole
-		}
-		head.ACL = acl
-		if _, err := store.CompareAndSwapHead(context.Background(), invite.MapID, head.Rev, head); err != nil {
-			return Map{}, err
-		}
-	}
-	delete(s.invites, key)
-	return clone(*entry), nil
 }
 
 func clone(entry Map) Map {

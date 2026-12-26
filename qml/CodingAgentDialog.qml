@@ -1,8 +1,10 @@
 import QtQuick
+import "inset" as Inset
 import QtQuick.Controls
 import QtQuick.Layouts
 
 Dialog {
+    background: Inset.Surface {}
     id: dialog
     objectName: "codingAgentHandoffDialog"
     required property var settings
@@ -34,9 +36,9 @@ Dialog {
             Layout.fillWidth: true
             visible: dialog.confirmRotate
             Label { Layout.fillWidth: true; wrapMode: Text.WordWrap; text: "Rotate access? Connected agents stop working until they read the new credential." }
-            Button { text: "Cancel"; onClicked: dialog.confirmRotate = false }
-            Button {
-                text: "Rotate"
+            Inset.Button { text: "Cancel"; onClicked: dialog.confirmRotate = false }
+            Inset.Button {
+                destructive: true; text: "Rotate"
                 onClicked: {
                     dialog.confirmRotate = false
                     dialog.notice = dialog.settings.rotateCredential() ? "A new access credential is stored. Restart connected agents so they pick it up." : ""
@@ -45,10 +47,10 @@ Dialog {
         }
         RowLayout {
             Layout.fillWidth: true
-            Button { text: "Rotate access…"; enabled: dialog.settings && dialog.settings.enabled && !dialog.confirmRotate; onClicked: { dialog.notice = ""; dialog.confirmRotate = true } }
+            Inset.Button { text: "Rotate access…"; enabled: dialog.settings && dialog.settings.enabled && !dialog.confirmRotate; onClicked: { dialog.notice = ""; dialog.confirmRotate = true } }
             Item { Layout.fillWidth: true }
-            Button { text: "Done"; onClicked: dialog.close() }
-            Button {
+            Inset.Button { text: "Done"; onClicked: dialog.close() }
+            Inset.Button {
                 highlighted: true
                 text: dialog.settings && dialog.settings.enabled ? "Turn off" : "Enable"
                 onClicked: {

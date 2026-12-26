@@ -1,4 +1,4 @@
-package couch
+package collab
 
 import (
 	"context"
@@ -7,6 +7,7 @@ import (
 
 	"github.com/automerge/automerge-go"
 	"mindarchy/backend/internal/protocol"
+	"mindarchy/backend/internal/storage"
 )
 
 type replayStore struct {
@@ -43,7 +44,7 @@ func TestReplayUsesReachableBatchChain(t *testing.T) {
 		t.Fatal(err)
 	}
 	changes := doc.SaveIncremental()
-	batch, err := json.Marshal(Batch{ID: "batch:two", Seq: 2, Changes: changes})
+	batch, err := json.Marshal(storage.Batch{ID: "batch:two", Seq: 2, Changes: changes})
 	if err != nil {
 		t.Fatal(err)
 	}

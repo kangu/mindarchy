@@ -17,7 +17,7 @@
 #include <QDir>
 #include <QFile>
 #include <QJsonDocument>
-#include <QJsonArray>
+#include <QUrl>
 #include <QJsonObject>
 #include <QNetworkCookie>
 #include <QUuid>
@@ -26,6 +26,11 @@
 
 namespace {
 QSet<ShareCoordinator *> shareCoordinators;
+QString invitationFingerprint(const QString &id) {
+    if (id.isEmpty()) return {};
+    return QString::fromLatin1(QCryptographicHash::hash(id.toUtf8(), QCryptographicHash::Sha256).toHex());
+}
+
 QString plainShareTitle(const QString &text) {
     if (!Qt::mightBeRichText(text)) return text.trimmed();
     QTextDocument document;
@@ -57,17 +62,27 @@ ShareCoordinator::ShareCoordinator(Engine *engine, ShareClient *client, ShareTra
     shareCoordinators.insert(this);
     m_bridge = new CollaborationEngineBridge(m_engine, this);
     m_transport->setDeviceId(m_deviceId);
-    QSettings deviceSettings(QStringLiteral("Mindarchy"), QStringLiteral("Mindarchy"));
+    QSettings deviceSettings(QSettings::defaultFormat(), QSettings::UserScope, "Mindarchy", "Mindarchy");
     m_notificationDeviceId = deviceSettings.value("sharing/notificationDeviceId").toString();
     if (m_notificationDeviceId.isEmpty()) {
         m_notificationDeviceId = QUuid::createUuid().toString(QUuid::WithoutBraces);
         deviceSettings.setValue("sharing/notificationDeviceId", m_notificationDeviceId);
     }
     m_client->setNotificationDeviceId(m_notificationDeviceId);
+    m_invitationExpiry.setSingleShot(true);
+    connect(&m_invitationExpiry, &QTimer::timeout, this, [this] { reconcileInvitations(); });
+    // A cached Live v2 map needs a fresh handshake before it can replace
+    // Welcome. A working HTTP endpoint alone doesn't guarantee a working room.
+    m_openTimeout.setSingleShot(true);
+    m_openTimeout.setInterval(12000);
+    connect(&m_openTimeout, &QTimer::timeout, this, [this] {
+        if (m_openingBlank && signedIn())
+            mapOpenFailed("Couldn’t connect to this map. Check your connection and try again.");
+    });
     m_debounce.setSingleShot(true);
     m_debounce.setInterval(300);
     connect(&m_debounce, &QTimer::timeout, this, [this] {
-        if (!signedIn() || m_mapId.isEmpty()) return;
+        if (!signedIn() || m_mapId.isEmpty() || m_engine->viewOnly() || m_accessRemoved) return;
         ensureSession();
         if (m_live) { captureLiveChanges(); return; }
         const QByteArray bytes = m_engine->documentBytes();
@@ -93,7 +108,7 @@ ShareCoordinator::ShareCoordinator(Engine *engine, ShareClient *client, ShareTra
         }
     });
     connect(m_engine, &Engine::changed, this, [this] {
-        if (m_bridge->applyingRemote()) return;
+        if (m_bridge->applyingRemote() || m_engine->viewOnly() || m_accessRemoved) return;
         if (signedIn() && !m_mapId.isEmpty()) { if(m_live) captureLiveChanges(); else m_debounce.start(); }
     });
     connect(m_engine, &Engine::documentOpening, this, [this] {
@@ -103,6 +118,11 @@ ShareCoordinator::ShareCoordinator(Engine *engine, ShareClient *client, ShareTra
         m_debounce.stop();
         m_transport->leave();
         if (m_session) { delete m_session; m_session = nullptr; }
+        m_openingBlank = false;
+        m_openedFromServer = false;
+        m_openTimeout.stop();
+        m_liveReady = m_accessRemoved = false;
+        setLinkWarning({});
         m_mapId.clear(); m_role.clear(); m_invitationCode.clear(); m_presence.clear();
         m_live = false; m_epoch.clear(); m_revision = 0;
         m_baseline = {}; m_visible = {}; m_applied.clear(); m_deferredHello = {};
@@ -127,8 +147,7 @@ ShareCoordinator::ShareCoordinator(Engine *engine, ShareClient *client, ShareTra
         }
     });
     connect(m_engine, &Engine::documentSaved, this, [this] {
-        if (!m_mapId.isEmpty() && !attachMapId(m_mapId))
-            emit operationFailed("The map was saved, but its sharing link could not be saved beside it. You can reopen the shared map from Shared with me.");
+        if (!m_mapId.isEmpty()) attachMapId(m_mapId);
     });
     wireCookie();
     connect(m_client, &ShareClient::rememberedLoginChanged, this, &ShareCoordinator::rememberedLoginChanged);
@@ -136,9 +155,11 @@ ShareCoordinator::ShareCoordinator(Engine *engine, ShareClient *client, ShareTra
     connect(m_client, &ShareClient::sessionMessage, this, [this](const QString &message) {
         // Background authentication has no pending dialog action. Keep its
         // progress in the live status, which successful sign-in replaces.
-        setShareStatus(message);
+        setAccountNotice(message);
+        if (!signedIn() || m_mapId.isEmpty()) setShareStatus(message);
     });
     connect(m_client, &ShareClient::sessionRenewed, this, [this] {
+        setAccountNotice({});
         m_transport->reconnectAccountEvents();
         if (!m_mapId.isEmpty()) {
             m_transport->leave();
@@ -146,33 +167,89 @@ ShareCoordinator::ShareCoordinator(Engine *engine, ShareClient *client, ShareTra
         } else setShareStatus("Online");
     });
     connect(m_client, &ShareClient::signedInChanged, this, &ShareCoordinator::handleSignedIn);
-    connect(m_client, &ShareClient::loginFailed, this, [this] {
+    connect(m_client, &ShareClient::loginFailed, this, [this](const QString &code) {
         setShareStatus("Sign in failed");
-        emit operationFailed("Could not sign in. Check your account and password.");
+        if (code == "401" || code == "403")
+            emit operationFailed("Check your username and password, then try again.");
+        else if (code.startsWith('5') && code.size() == 3)
+            emit operationFailed("The sharing server is unavailable. Try again in a moment.");
+        else
+            emit operationFailed("Couldn’t sign in. Check your connection and the server address.");
         emit signedInChanged();
     });
-    connect(m_client, &ShareClient::invitationReady, this, [this](const QString &code) {
+    connect(m_client, &ShareClient::invitationReady, this, [this](const QString &code, bool automaticDelivery) {
         m_invitationCode = code;
+        m_automaticInvitationDelivery = automaticDelivery;
         emit invitationCodeChanged();
     });
     connect(m_client, &ShareClient::inviteSent, this, [this] { emit operationSucceeded("invite"); refreshMembers(); });
     connect(m_client, &ShareClient::membersReady, this, [this](const QString &mapId, const QVariantList &list) {
-        if (mapId != m_mapId || list == m_members) return;
+        if (mapId != m_mapId || !signedIn() || m_accessRemoved) return;
+        m_membersLoading = false;
+        m_membersError.clear();
         m_members = list;
+        // A new window may join before its map list arrives. The roster also
+        // identifies the current user's role when the handshake omitted it.
+        for (const auto &row : list) {
+            const auto member = row.toMap();
+            if (member.value("accountId") != accountName() || member.value("pending").toBool()) continue;
+            const auto role = member.value("role").toString();
+            if (!role.isEmpty() && role != m_role) {
+                m_role = role;
+                emit mapChanged();
+            }
+            break;
+        }
+        emit membersChanged();
+    });
+    connect(m_client, &ShareClient::membersFailed, this, [this](const QString &mapId) {
+        if (mapId != m_mapId || !signedIn() || m_accessRemoved) return;
+        m_membersLoading = false;
+        m_membersError = "Couldn’t refresh the list of people.";
         emit membersChanged();
     });
     connect(this, &ShareCoordinator::mapChanged, this, [this] {
-        if (!m_members.isEmpty()) { m_members.clear(); emit membersChanged(); }
+        m_engine->setViewOnly(!m_mapId.isEmpty() && (m_role == "viewer" || m_accessRemoved));
+        if (m_engine->viewOnly()) m_debounce.stop();
+        if (m_membersMapId == m_mapId) return;
+        m_membersMapId = m_mapId;
+        m_engine->setSharedDocumentName({});
+        m_membersLoading = false;
+        m_membersError.clear();
+        m_members.clear();
+        emit membersChanged();
         refreshMembers();
+    });
+    connect(m_client, &ShareClient::mapsFailed, this, [this](const QString &message) {
+        m_mapsLoading = false;
+        m_mapsError = message;
+        emit mapsStateChanged();
+    });
+    connect(m_client, &ShareClient::mapStateFailed, this, [this](const QString &mapId, const QString &message) {
+        if (mapId != m_mapId || m_accessRemoved || m_liveReady) return;
+        mapOpenFailed(message);
     });
     connect(m_client, &ShareClient::mapCreated, this, &ShareCoordinator::handleMapCreated);
     connect(m_client, &ShareClient::inviteAccepted, this, &ShareCoordinator::handleInviteAccepted);
+    connect(m_client, &ShareClient::invitationUnavailable, this, [this](const QString &token) {
+        // A replacement may already be visible by the time the reply arrives.
+        for (auto it = m_pendingMapInvitations.begin(); it != m_pendingMapInvitations.end(); ++it) {
+            if (it->value("inviteToken") != token) continue;
+            m_unreadSharedMapIds.remove(it.key());
+            m_readInvitationIds.remove(it->value("fingerprint").toString());
+            m_pendingMapInvitations.erase(it);
+            saveNotificationState();
+            emit sharedMapsChanged();
+            emit unreadSharedMapsChanged();
+            m_transport->reconnectAccountEvents();
+            refreshSharedMaps();
+            return;
+        }
+    });
     connect(m_client, &ShareClient::mapStateReady, this, &ShareCoordinator::handleMapStateReady);
     connect(m_client, &ShareClient::mapsReady, this, &ShareCoordinator::handleMapsReady);
-    connect(m_client, &ShareClient::error, this, [this](const QString &message) {
-        setShareStatus(message);
-        emit operationFailed(message);
-    });
+    // A rejected invite does not change the live connection to the map.
+    connect(m_client, &ShareClient::error, this, &ShareCoordinator::operationFailed);
     connect(m_transport, &ShareTransport::connectedChanged, this, &ShareCoordinator::handleTransportConnected);
     connect(m_transport, &ShareTransport::joined, this, &ShareCoordinator::handleJoined);
     connect(m_transport, &ShareTransport::liveMessage, this, &ShareCoordinator::handleLiveMessage);
@@ -227,7 +304,7 @@ QVariantList ShareCoordinator::recentSharedMaps() const {
     if (!signedIn() && !(rememberedLogin() && reconnecting())) return {};
     const QString key = recentSharedMapsSettingsKey();
     if (key.isEmpty()) return {};
-    QSettings settings(QStringLiteral("Mindarchy"), QStringLiteral("Mindarchy"));
+    QSettings settings(QSettings::defaultFormat(), QSettings::UserScope, "Mindarchy", "Mindarchy");
     const QVariant stored = settings.value(key);
     if (stored.metaType().id() == QMetaType::QByteArray) {
         const QJsonDocument json = QJsonDocument::fromJson(stored.toByteArray());
@@ -245,6 +322,15 @@ QVariantList ShareCoordinator::recentSharedMaps() const {
     }
     // Accept the original QVariantList representation for existing installs.
     return plainShareTitles(stored.toList());
+}
+
+QVariantList ShareCoordinator::pendingInvitations() const {
+    QVariantList invitations;
+    for (const auto &invitation : m_pendingMapInvitations) invitations.append(invitation);
+    std::sort(invitations.begin(), invitations.end(), [](const QVariant &left, const QVariant &right) {
+        return left.toMap().value("name").toString().localeAwareCompare(right.toMap().value("name").toString()) < 0;
+    });
+    return plainShareTitles(invitations);
 }
 
 QVariantList ShareCoordinator::unreadSharedMaps() const {
@@ -280,7 +366,7 @@ QString ShareCoordinator::recentSharedMapsAccountName() const {
     if (!accountName().isEmpty()) return accountName();
     if (!rememberedLogin() || !reconnecting()) return {};
     const QByteArray serverHash = QCryptographicHash::hash(serverUrl().toUtf8(), QCryptographicHash::Sha256).toHex();
-    QSettings settings(QStringLiteral("Mindarchy"), QStringLiteral("Mindarchy"));
+    QSettings settings(QSettings::defaultFormat(), QSettings::UserScope, "Mindarchy", "Mindarchy");
     return settings.value(QStringLiteral("sharing/recentSharedMapsLastAccount/%1").arg(QString::fromLatin1(serverHash))).toString();
 }
 
@@ -296,13 +382,14 @@ void ShareCoordinator::recordRecentSharedMap(const QString &mapId) {
     }
     QString title = plainShareTitle(summary.value("name", summary.value("title")).toString());
     if (title.isEmpty()) title = plainShareTitle(m_engine->nodes().value(1).text);
-    if (title.isEmpty()) title = mapId;
+    if (title.isEmpty() || title == mapId) title = currentMapTitle();
+    m_engine->setSharedDocumentName(title);
     const QVariantMap item{{"serverUrl", serverUrl()}, {"accountName", accountName()}, {"mapId", mapId},
                            {"name", title}, {"owner", summary.value("owner").toString()},
                            {"role", summary.value("role", m_role).toString()},
                            {"lastOpenedUtc", QDateTime::currentDateTimeUtc()}};
-    QSettings settings(QStringLiteral("Mindarchy"), QStringLiteral("Mindarchy"));
-    QVariantList entries = settings.value(recentSharedMapsSettingsKey()).toList();
+    QSettings settings(QSettings::defaultFormat(), QSettings::UserScope, "Mindarchy", "Mindarchy");
+    QVariantList entries = recentSharedMaps();
     bool found = false;
     for (QVariant &entry : entries) {
         if (entry.toMap().value("mapId").toString() == mapId) {
@@ -326,30 +413,90 @@ void ShareCoordinator::recordRecentSharedMap(const QString &mapId) {
 void ShareCoordinator::loadNotificationState() {
     const QString scope = notificationSettingsKey();
     m_notificationScope = scope;
-    QSettings settings(QStringLiteral("Mindarchy"), QStringLiteral("Mindarchy"));
+    QSettings settings(QSettings::defaultFormat(), QSettings::UserScope, "Mindarchy", "Mindarchy");
     const QStringList known = settings.value(scope + "/known").toStringList();
     m_knownSharedMapIds = QSet<QString>(known.cbegin(), known.cend());
     const QStringList unread = settings.value(scope + "/unread").toStringList();
     m_unreadSharedMapIds = QSet<QString>(unread.cbegin(), unread.cend());
+    const QStringList read = settings.value(scope + "/readInvitations").toStringList();
+    m_readInvitationIds = QSet<QString>(read.cbegin(), read.cend());
 }
 
 void ShareCoordinator::saveNotificationState() {
     if (m_notificationScope.isEmpty()) return;
-    QSettings settings(QStringLiteral("Mindarchy"), QStringLiteral("Mindarchy"));
+    QSettings settings(QSettings::defaultFormat(), QSettings::UserScope, "Mindarchy", "Mindarchy");
     QStringList known = m_knownSharedMapIds.values();
     QStringList unread = m_unreadSharedMapIds.values();
     known.sort();
     unread.sort();
     settings.setValue(m_notificationScope + "/known", known);
     settings.setValue(m_notificationScope + "/unread", unread);
+    settings.setValue(m_notificationScope + "/readInvitations", m_readInvitationIds.values());
     settings.sync();
+    scheduleInvitationExpiry();
     for (ShareCoordinator *coordinator : shareCoordinators) {
-        if (coordinator == this || coordinator->m_notificationScope != m_notificationScope) continue;
-        if (coordinator->m_knownSharedMapIds == m_knownSharedMapIds &&
+        if (coordinator == this || !coordinator->signedIn() || coordinator->m_notificationScope != m_notificationScope) continue;
+        // The account inbox belongs to all its windows. Only fingerprints of
+        // dismissed IDs are persisted, never invitation codes or references.
+        const bool inboxChanged = coordinator->m_pendingMapInvitations != m_pendingMapInvitations;
+        if (!inboxChanged && coordinator->m_knownSharedMapIds == m_knownSharedMapIds &&
+            coordinator->m_readInvitationIds == m_readInvitationIds &&
             coordinator->m_unreadSharedMapIds == m_unreadSharedMapIds) continue;
+        coordinator->m_pendingMapInvitations = m_pendingMapInvitations;
         coordinator->m_knownSharedMapIds = m_knownSharedMapIds;
         coordinator->m_unreadSharedMapIds = m_unreadSharedMapIds;
+        coordinator->m_readInvitationIds = m_readInvitationIds;
+        if (inboxChanged) {
+            coordinator->scheduleInvitationExpiry();
+            emit coordinator->sharedMapsChanged();
+        }
         emit coordinator->unreadSharedMapsChanged();
+    }
+}
+
+void ShareCoordinator::rememberReadInvitation(const QString &mapId) {
+    const auto fingerprint = m_pendingMapInvitations.value(mapId).value("fingerprint").toString();
+    if (!fingerprint.isEmpty()) m_readInvitationIds.insert(fingerprint);
+}
+
+void ShareCoordinator::scheduleInvitationExpiry() {
+    m_invitationExpiry.stop();
+    qint64 next = 0;
+    for (const auto &invitation : std::as_const(m_pendingMapInvitations)) {
+        const auto expiry = invitation.value("expiresAt").toLongLong();
+        if (expiry > 0 && (!next || expiry < next)) next = expiry;
+    }
+    if (next) {
+        const auto seconds = qBound(qint64{0}, next - QDateTime::currentSecsSinceEpoch(), qint64{7 * 86400});
+        m_invitationExpiry.start(static_cast<int>(seconds * 1000));
+    }
+}
+
+void ShareCoordinator::reconcileInvitations(const QJsonValue &activeIds) {
+    if (!signedIn()) return;
+    const auto now = QDateTime::currentSecsSinceEpoch();
+    QSet<QString> active;
+    for (const auto &id : activeIds.toArray()) active.insert(invitationFingerprint(id.toString()));
+    const auto before = m_readInvitationIds.size();
+    if (activeIds.isArray()) m_readInvitationIds.intersect(active);
+    bool removed = false;
+    for (auto it = m_pendingMapInvitations.begin(); it != m_pendingMapInvitations.end();) {
+        const auto fingerprint = it->value("fingerprint").toString();
+        const auto expiry = it->value("expiresAt").toLongLong();
+        if ((expiry > 0 && expiry <= now) || (activeIds.isArray() && !active.contains(fingerprint))) {
+            m_unreadSharedMapIds.remove(it.key());
+            m_readInvitationIds.remove(fingerprint);
+            it = m_pendingMapInvitations.erase(it);
+            removed = true;
+        } else ++it;
+    }
+    if (removed || before != m_readInvitationIds.size()) saveNotificationState();
+    else scheduleInvitationExpiry();
+    if (removed) {
+        emit sharedMapsChanged();
+        emit unreadSharedMapsChanged();
+        // Another device may have accepted while this socket was offline.
+        if (activeIds.isArray()) refreshSharedMaps();
     }
 }
 
@@ -357,45 +504,85 @@ void ShareCoordinator::markSharedMapRead(const QString &mapId) {
     if (mapId.isEmpty()) return;
     loadNotificationState();
     const bool changed = m_unreadSharedMapIds.remove(mapId) > 0;
-    m_pendingMapInvitations.remove(mapId);
+    if (m_pendingMapInvitations.remove(mapId)) emit sharedMapsChanged();
     m_knownSharedMapIds.insert(mapId);
     saveNotificationState();
     if (changed) emit unreadSharedMapsChanged();
 }
 
-void ShareCoordinator::chooseServer(const QString &url) {
-    const bool changed = normalizeShareServerUrl(url) != normalizeShareServerUrl(serverUrl());
-    if (changed) disconnectSharing();
-    m_settings->setServerUrl(url);
-    m_client->setBaseUrl(url);
-    m_transport->setBaseUrl(url);
+bool ShareCoordinator::chooseServer(const QString &url) {
+    return selectServer(url, true);
+}
+
+bool ShareCoordinator::selectServer(const QString &url, bool remember) {
+    const QUrl address(normalizeShareServerUrl(url), QUrl::StrictMode);
+    if (!address.isValid() || address.host().isEmpty() || !address.userInfo().isEmpty()
+        || address.hasQuery() || address.hasFragment()
+        || (address.scheme() != "https" && address.scheme() != "http")) return false;
+    const QString normalized = address.toString(QUrl::StripTrailingSlash);
+    const bool changed = address.adjusted(QUrl::StripTrailingSlash)
+                         != QUrl(normalizeShareServerUrl(serverUrl())).adjusted(QUrl::StripTrailingSlash);
+    if (changed && !m_mapId.isEmpty() && !disconnectSharing()) return false;
+    if (changed) setAccountNotice({});
+    if (remember) m_settings->setServerUrl(normalized);
+    else m_settings->useDocumentServer(normalized);
+    m_client->setBaseUrl(normalized);
+    m_transport->setBaseUrl(normalized);
     if (changed) m_client->restoreLogin();
     emit serverChanged();
     emit recentSharedMapsChanged();
+    return true;
 }
 
 void ShareCoordinator::signIn(const QString &name, const QString &password) {
     m_client->setBaseUrl(m_settings->serverUrl());
+    setAccountNotice({});
     m_client->login(name, password);
+}
+
+void ShareCoordinator::cancelSignIn() {
+    m_client->cancelLogin();
 }
 
 void ShareCoordinator::signOut() {
     m_lastQueuedHash.clear();
     m_debounce.stop();
     m_transport->leave();
+    setAccountNotice({});
     m_client->signOut();
     m_invitationCode.clear();
     emit invitationCodeChanged();
     setShareStatus("Offline");
 }
 
+QString ShareCoordinator::currentMapTitle() const {
+    if (!m_mapId.isEmpty()) {
+        for (const auto &entry : m_client->mapSummaries()) {
+            const auto summary = entry.toMap();
+            if (summary.value("id") != m_mapId) continue;
+            const auto name = plainShareTitle(summary.value("name").toString());
+            if (!name.isEmpty() && name != m_mapId) return name;
+        }
+    }
+    if (!m_engine->documentPath().isEmpty()) return m_engine->documentName();
+    const auto root = plainShareTitle(m_engine->nodes().value(1).text).simplified();
+    return root.isEmpty() ? m_engine->documentName() : root.left(120);
+}
+
 void ShareCoordinator::shareCurrentMap() {
     if (!m_mapId.isEmpty()) { emit operationSucceeded("share"); return; }
-    m_client->createMap(m_engine->documentBytes(), m_engine->documentName());
+    m_client->createMap(m_engine->documentBytes(), currentMapTitle());
 }
 
 void ShareCoordinator::inviteOnMap(const QString &account, const QString &role) {
-    if (m_mapId.isEmpty()) return;
+    if (m_mapId.isEmpty() || !canInvite()) {
+        emit operationFailed("Only the owner can invite people to this map.");
+        return;
+    }
+    if (account == displayName() || account == accountName()) {
+        emit operationFailed("You already own this map. Enter someone else’s username.");
+        return;
+    }
     m_client->invite(m_mapId, account, role);
 }
 
@@ -404,29 +591,86 @@ void ShareCoordinator::acceptInvite(const QString &token) {
 }
 
 void ShareCoordinator::refreshSharedMaps() {
+    if (!signedIn() || m_mapsLoading) return;
+    m_mapsLoading = true;
+    m_mapsError.clear();
+    emit mapsStateChanged();
     m_client->maps();
 }
 
 void ShareCoordinator::refreshMembers() {
-    if (signedIn() && !m_mapId.isEmpty()) m_client->members(m_mapId);
+    if (!signedIn() || m_mapId.isEmpty() || m_accessRemoved) return;
+    m_membersLoading = true;
+    m_membersError.clear();
+    emit membersChanged();
+    m_client->members(m_mapId);
 }
 
 void ShareCoordinator::clearSharedMapNotification(const QString &mapId) {
-    markSharedMapRead(mapId);
+    loadNotificationState();
+    if (!m_unreadSharedMapIds.remove(mapId)) return;
+    rememberReadInvitation(mapId);
+    saveNotificationState();
+    emit unreadSharedMapsChanged();
 }
 
 void ShareCoordinator::dismissSharedMapNotifications() {
     loadNotificationState();
     if (m_unreadSharedMapIds.isEmpty()) return;
+    for (const auto &id : std::as_const(m_unreadSharedMapIds)) rememberReadInvitation(id);
     m_unreadSharedMapIds.clear();
-    m_pendingMapInvitations.clear();
     saveNotificationState();
     emit unreadSharedMapsChanged();
 }
 
+bool ShareCoordinator::joinSharedMapOnServer(const QString &url, const QString &mapId) {
+    if (mapId.isEmpty() || !selectServer(url, false)) return false;
+    joinSharedMap(mapId);
+    return true;
+}
+
+void ShareCoordinator::cancelMapOpen() {
+    // Only undo the temporary attachment to a pristine, empty window.
+    if (!m_openingBlank || !m_engine->documentPath().isEmpty() || m_engine->hasUnsavedChanges()) return;
+    disconnectSharing();
+}
+
+void ShareCoordinator::mapOpenFailed(const QString &message) {
+    m_openTimeout.stop();
+    setShareStatus(message);
+    // Window hosts use the pending map ID to route the error to the right tab.
+    emit operationFailed(message);
+    cancelMapOpen();
+}
+
 void ShareCoordinator::joinSharedMap(const QString &mapId) {
-    markSharedMapRead(mapId);
+    joinMap(mapId, {});
+}
+
+void ShareCoordinator::joinMap(const QString &mapId, const QString &invitedRole) {
+    if (mapId.isEmpty()) return;
+    m_openingBlank = canReplaceCurrentDocument() || m_openingBlank;
+    if (!invitedRole.isEmpty()) m_role = invitedRole;
+    else if (m_mapId != mapId) {
+        m_role.clear();
+        for (const auto &entry : sharedMaps()) {
+            const auto summary = entry.toMap();
+            if (summary.value("id") == mapId) {
+                m_role = summary.value("role").toString();
+                break;
+            }
+        }
+    }
     attachMapId(mapId);
+    if (m_openingBlank) m_openedFromServer = true;
+    // A new window can be created before the device login has been restored.
+    if (!signedIn()) {
+        setShareStatus("Shared · offline");
+        return;
+    }
+    markSharedMapRead(mapId);
+    setShareStatus("Connecting");
+    if (m_openingBlank) m_openTimeout.start();
     ensureSession();
     m_transport->setBaseUrl(m_settings->serverUrl());
     m_transport->join(mapId);
@@ -450,16 +694,25 @@ void ShareCoordinator::acceptInvitation(const QString &token) {
     m_client->acceptInvite(token);
 }
 
-void ShareCoordinator::disconnectSharing() {
+bool ShareCoordinator::disconnectSharing() {
+    if (m_mapId.isEmpty()) return true;
+    const QString link = m_engine->documentPath() + QStringLiteral(".share");
+    if (!m_engine->documentPath().isEmpty() && QFile::exists(link) && !QFile::remove(link)) {
+        emit operationFailed("Couldn’t remove the sharing link. Check that the map’s folder is writable.");
+        return false;
+    }
     m_debounce.stop();
-    if (m_session) { m_session->deleteLater(); m_session = nullptr; }
+    m_transport->leave();
     m_presence.clear();
     emit presenceChanged();
-    setShareStatus(signedIn() ? "Signed in" : "Offline");
     m_invitationCode.clear();
     emit invitationCodeChanged();
-    m_transport->leave();
-    attachMapId(QString());
+    m_openingBlank = false;
+    m_openTimeout.stop();
+    m_role.clear();
+    attachMapId({});
+    setShareStatus(signedIn() ? "Signed in" : "Offline");
+    return true;
 }
 
 QString ShareCoordinator::deviceId() const { return m_deviceId; }
@@ -467,6 +720,8 @@ QString ShareCoordinator::deviceId() const { return m_deviceId; }
 bool ShareCoordinator::attachMapId(const QString &mapId) {
     if (mapId != m_mapId) {
         if(m_live)captureLiveChanges();
+        m_openedFromServer = false;
+        m_liveReady = m_accessRemoved = false;
         m_captureFailed = false; m_deferredHello = {}; m_legacyRecoveryPath.clear(); m_lastQueuedHash.clear(); m_live=false; m_epoch.clear(); m_visible={}; m_baseline={}; m_applied.clear();
         if(m_session){delete m_session;m_session=nullptr;}
     }
@@ -474,23 +729,20 @@ bool ShareCoordinator::attachMapId(const QString &mapId) {
     // Publish it first so invitations and the outbox are not gated on file permissions.
     m_mapId = mapId;
     emit mapChanged();
-    if (m_engine->documentPath().isEmpty()) return true;
-    const QString path = m_engine->documentPath() + QStringLiteral(".share");
-    if (mapId.isEmpty()) {
-        const bool removed = QFile::remove(path);
-        m_mapId.clear();
-        emit mapChanged();
-        return removed;
+    if (mapId.isEmpty() || m_engine->documentPath().isEmpty()) {
+        setLinkWarning({});
+        return true;
     }
+    const QString path = m_engine->documentPath() + QStringLiteral(".share");
     QSaveFile file(path);
-    if (!file.open(QIODevice::WriteOnly)) return false;
     const QByteArray payload = QJsonDocument(QJsonObject{{"serverUrl", m_settings->serverUrl()},
                                                          {"mapId", mapId},
                                                          {"role", m_role},
                                                          {"account", m_client->accountName()}})
                                    .toJson(QJsonDocument::Compact);
-    if (file.write(payload) != payload.size()) return false;
-    return file.commit();
+    const bool saved = file.open(QIODevice::WriteOnly) && file.write(payload) == payload.size() && file.commit();
+    setLinkWarning(saved ? QString() : QStringLiteral("This map is shared, but its link couldn’t be saved beside the file. Reopen it from Shared maps."));
+    return saved;
 }
 
 void ShareCoordinator::adoptAttachedMap() {
@@ -503,7 +755,7 @@ void ShareCoordinator::adoptAttachedMap() {
     const QString savedServer = object.value("serverUrl").toString();
     if (!savedServer.isEmpty() && savedServer != serverUrl()) {
         // Select the saved server without erasing credentials for the old one.
-        m_settings->setServerUrl(savedServer);
+        m_settings->useDocumentServer(savedServer);
         m_client->setBaseUrl(savedServer);
         m_transport->setBaseUrl(savedServer);
         emit serverChanged();
@@ -520,7 +772,7 @@ void ShareCoordinator::ensureSession() {
     const QString scope=QString::fromLatin1(QCryptographicHash::hash((serverUrl()+"\n"+m_client->accountName()).toUtf8(),QCryptographicHash::Sha256).toHex());
     if(!m_session->openOffline(scope, DocumentSession::defaultDirectory(), m_mapId, m_role)) {delete m_session;m_session=nullptr;return;}
     m_deviceCounter=m_session->nextCounter()-1;
-    QSettings settings(QStringLiteral("Mindarchy"), QStringLiteral("Mindarchy"));const QString key="collaboration/devices/"+scope+"/"+m_mapId;
+    QSettings settings(QSettings::defaultFormat(), QSettings::UserScope, "Mindarchy", "Mindarchy");const QString key="collaboration/devices/"+scope+"/"+m_mapId;
     m_deviceId=settings.value(key).toString();if(m_deviceId.isEmpty()){m_deviceId=QUuid::createUuid().toString(QUuid::WithoutBraces);settings.setValue(key,m_deviceId);settings.sync();}
     m_transport->setDeviceId(m_deviceId);
     const auto saved=QJsonDocument::fromJson(m_session->accepted()).object();
@@ -546,11 +798,27 @@ void ShareCoordinator::wireCookie() {
 }
 
 void ShareCoordinator::handleSignedIn() {
-    if (signedIn()) emit operationSucceeded("signin");
+    if (signedIn()) {
+        setAccountNotice({});
+        emit operationSucceeded("signin");
+    }
     setShareStatus(m_client->signedIn() ? "Online" : "Offline");
     if (!signedIn()) {
+        m_openTimeout.stop();
+        m_liveReady = false;
         m_transport->disconnectAccountEvents();
+        m_notificationScope.clear();
+        m_knownSharedMapIds.clear();
         m_pendingMapInvitations.clear();
+        m_invitationExpiry.stop();
+        m_readInvitationIds.clear();
+        m_unreadSharedMapIds.clear();
+        m_members.clear();
+        m_membersError.clear();
+        m_membersLoading = false;
+        emit membersChanged();
+        emit sharedMapsChanged();
+        emit unreadSharedMapsChanged();
         m_debounce.stop();
         m_transport->leave();
         if (m_session) { m_session->deleteLater(); m_session = nullptr; }
@@ -560,16 +828,30 @@ void ShareCoordinator::handleSignedIn() {
         emit presenceChanged();
     } else {
         loadNotificationState();
+        // A newly opened Welcome window missed any earlier socket delivery.
+        for (const auto *peer : shareCoordinators) {
+            if (peer == this || !peer->signedIn() || peer->m_notificationScope != m_notificationScope) continue;
+            m_pendingMapInvitations = peer->m_pendingMapInvitations;
+            break;
+        }
+        if (!m_pendingMapInvitations.isEmpty()) {
+            scheduleInvitationExpiry();
+            emit sharedMapsChanged();
+            emit unreadSharedMapsChanged();
+        }
         const QByteArray serverHash = QCryptographicHash::hash(serverUrl().toUtf8(), QCryptographicHash::Sha256).toHex();
-        QSettings settings(QStringLiteral("Mindarchy"), QStringLiteral("Mindarchy"));
+        QSettings settings(QSettings::defaultFormat(), QSettings::UserScope, "Mindarchy", "Mindarchy");
         settings.setValue(QStringLiteral("sharing/recentSharedMapsLastAccount/%1").arg(QString::fromLatin1(serverHash)), accountName());
         settings.sync();
         m_transport->setBaseUrl(serverUrl());
         m_transport->connectAccountEvents(m_notificationDeviceId);
         ensureSession();
-        m_client->maps();
+        refreshSharedMaps();
     }
     if (m_client->signedIn() && !m_mapId.isEmpty()) {
+        markSharedMapRead(m_mapId);
+        setShareStatus("Connecting");
+        if (m_openingBlank) m_openTimeout.start();
         m_transport->setBaseUrl(m_settings->serverUrl());
         m_transport->join(m_mapId);
         m_client->fetchMapState(m_mapId);
@@ -586,48 +868,58 @@ void ShareCoordinator::handleMapCreated(const QString &mapId) {
     }
     m_role = "owner";
     markSharedMapRead(mapId);
-    const bool persisted = attachMapId(mapId);
+    setShareStatus("Connecting");
+    attachMapId(mapId);
+    m_client->upsertMapSummary({{"id", mapId}, {"name", currentMapTitle()}, {"owner", displayName()},
+                                {"ownerId", accountName()}, {"role", m_role}});
     ensureSession();
     m_transport->setBaseUrl(m_settings->serverUrl());
     m_transport->join(mapId);
     emit operationSucceeded("share");
-    if (!persisted)
-        emit operationFailed("Your map is shared and you can invite people. Its local sharing link could not be saved; reopen it from Shared with me if needed.");
 }
 
 void ShareCoordinator::handleInviteAccepted(const QString &mapId, const QString &role) {
-    emit operationSucceeded("join");
-    m_pendingMapInvitations.remove(mapId);
     markSharedMapRead(mapId);
+    // The server skips this device when announcing our own acceptance.
+    for (auto *peer : shareCoordinators)
+        if (peer != this && peer->signedIn() && peer->m_notificationScope == m_notificationScope)
+            peer->refreshSharedMaps();
+    emit operationSucceeded("join");
     const bool separateWindow = m_acceptIntoNewWindow && mapId != m_mapId;
     m_acceptIntoNewWindow = false;
     if (separateWindow) {
-        m_client->maps();
+        refreshSharedMaps();
         emit sharedMapWindowRequested(m_settings->serverUrl(), mapId);
         return;
     }
-    m_role = role;
-    attachMapId(mapId);
-    ensureSession();
-    m_transport->setBaseUrl(m_settings->serverUrl());
-    m_transport->join(mapId);
-    m_client->fetchMapState(mapId);
+    joinMap(mapId, role);
+    refreshSharedMaps();
 }
 
 void ShareCoordinator::handleMapsReady() {
-    loadNotificationState();
+    m_mapsLoading = false;
+    m_mapsError.clear();
+    emit mapsStateChanged();
     if (!signedIn()) {
         emit sharedMapsChanged();
         return;
     }
+    loadNotificationState();
     QSet<QString> currentIds;
     for (const QVariant &entry : sharedMaps()) {
         const QString id = entry.toMap().value("id").toString();
-        if (!id.isEmpty()) currentIds.insert(id);
+        if (!id.isEmpty()) {
+            currentIds.insert(id);
+            m_pendingMapInvitations.remove(id);
+            if (id == m_mapId) {
+                const auto title = entry.toMap().value("name").toString();
+                if (!title.isEmpty() && title != id) m_engine->setSharedDocumentName(title);
+            }
+        }
     }
     for (auto it = m_pendingMapInvitations.cbegin(); it != m_pendingMapInvitations.cend(); ++it)
         currentIds.insert(it.key());
-    QSettings settings(QStringLiteral("Mindarchy"), QStringLiteral("Mindarchy"));
+    QSettings settings(QSettings::defaultFormat(), QSettings::UserScope, "Mindarchy", "Mindarchy");
     const QString initializedKey = m_notificationScope + "/initialized";
     bool unreadChanged = false;
     if (!settings.value(initializedKey, false).toBool()) {
@@ -652,27 +944,41 @@ void ShareCoordinator::handleMapsReady() {
 }
 
 void ShareCoordinator::handleSharedMapEvent(const QJsonObject &event) {
+    if (!signedIn()) return;
+    const QString type = event.value("type").toString();
+    if (type == QStringLiteral("ready")) {
+        reconcileInvitations(event.value("invitationIds"));
+        return;
+    }
     const QString mapId = event.value("mapId").toString();
     if (mapId.isEmpty()) return;
-    const QString type = event.value("type").toString();
     if (type == QStringLiteral("map_invitation")) {
         const QString token = event.value("token").toString();
-        if (token.isEmpty()) return;
+        const auto expiry = event.value("expiresAt").toInteger();
+        if (token.isEmpty() || (expiry > 0 && expiry <= QDateTime::currentSecsSinceEpoch())) return;
+        const auto fingerprint = invitationFingerprint(event.value("invitationId").toString());
+        const auto previous = m_pendingMapInvitations.value(mapId);
+        if (previous.value("inviteToken") == token ||
+            (!fingerprint.isEmpty() && previous.value("fingerprint") == fingerprint)) return;
+        const auto title = plainShareTitle(event.value("name").toString());
         QVariantMap invitation{{"id", mapId},
-                               {"name", event.value("name").toString().isEmpty()
-                                            ? mapId : event.value("name").toString()},
+                               {"name", title.isEmpty() ? mapId : title},
                                {"owner", event.value("ownerName").toString()},
                                {"ownerId", event.value("owner").toString()},
                                {"role", event.value("role").toString()},
+                               {"expiresAt", expiry}, {"fingerprint", fingerprint},
                                {"inviteToken", token}};
-        const bool changed = !m_unreadSharedMapIds.contains(mapId);
+        m_readInvitationIds.remove(previous.value("fingerprint").toString());
         m_pendingMapInvitations.insert(mapId, invitation);
         m_knownSharedMapIds.insert(mapId);
-        m_unreadSharedMapIds.insert(mapId);
+        if (m_readInvitationIds.contains(fingerprint)) m_unreadSharedMapIds.remove(mapId);
+        else m_unreadSharedMapIds.insert(mapId);
         saveNotificationState();
-        if (changed) emit unreadSharedMapsChanged();
+        emit sharedMapsChanged();
+        emit unreadSharedMapsChanged();
         return;
     }
+    if (type != QStringLiteral("shared_map")) return;
     m_pendingMapInvitations.remove(mapId);
     QVariantMap summary{{"id", mapId},
                         {"name", event.value("name").toString().isEmpty()
@@ -690,9 +996,11 @@ void ShareCoordinator::handleSharedMapEvent(const QJsonObject &event) {
 }
 
 void ShareCoordinator::handleMapStateReady(const QString &mapId, const QByteArray &state, quint64 seq) {
-    if (mapId != m_mapId || m_live) return;
+    if (mapId != m_mapId || m_live || m_accessRemoved) return;
     if (m_transport->protocol() == 0 && (m_debounce.isActive() || (!m_visible.isEmpty() && m_visible != LiveOperations::normalize(m_engine->documentBytes())))) return;
     if (!applyRemote(state, seq, m_deviceCounter + 1)) return;
+    m_openingBlank = false;
+    m_openTimeout.stop();
     recordRecentSharedMap(mapId);
     emit sharedMapOpened(mapId, m_engine->nodes().value(1).text);
 }
@@ -702,8 +1010,7 @@ bool ShareCoordinator::applyRemote(const QByteArray &state, quint64 seq, quint64
     const bool loaded = m_engine->loadDocumentBytes(state, m_engine->documentPath());
     m_bridge->endRemoteApply();
     if (!loaded) {
-        setShareStatus("Could not open the shared map");
-        emit operationFailed(shareStatus());
+        mapOpenFailed("Could not open the shared map");
         return false;
     }
     m_visible = LiveOperations::normalize(m_engine->documentBytes());
@@ -713,17 +1020,24 @@ bool ShareCoordinator::applyRemote(const QByteArray &state, quint64 seq, quint64
 }
 
 void ShareCoordinator::handleJoined(const QString &mapId, const QString &role) {
-    if (mapId != m_mapId && !m_mapId.isEmpty()) return;
-    m_role = role;
-    emit mapChanged();
+    if (mapId != m_mapId || m_mapId.isEmpty()) return;
+    // The transport emits joined even if applying the preceding hello failed.
+    // A failed handshake must never replace a useful error with "Saved".
+    if (m_live && m_transport->protocol() == 1) { setShareStatus("This map requires a Live v2 server"); return; }
+    if (m_live && !m_liveReady) return;
+    if (m_accessRemoved || (!role.isEmpty() && m_role != role)) {
+        m_accessRemoved = false;
+        if (!role.isEmpty()) m_role = role;
+        emit mapChanged();
+        refreshMembers();
+    }
     ensureSession();
-    if(m_live && m_transport->protocol()==1){setShareStatus("This map requires a Live v2 server");return;}
     drainOutbox();
     setShareStatus(m_live ? liveStatus() : "Live");
 }
 
 void ShareCoordinator::drainOutbox() {
-    if (!m_session) return;
+    if (!m_session || m_engine->viewOnly()) return;
     const auto pending = m_session->pendingForSubmit();
     for (const auto &row : pending) {
         const auto payload=QJsonDocument::fromJson(row.changes).object();
@@ -761,18 +1075,48 @@ void ShareCoordinator::handleCommitted(quint64 seq, const QString &deviceId, qui
 }
 
 void ShareCoordinator::handlePresence(const QVariantList &accounts) {
+    if (accounts == m_presence) return;
+    const bool joined = std::any_of(accounts.cbegin(), accounts.cend(), [this](const QVariant &entry) {
+        return entry.toMap().value("id") != accountName() && !m_presence.contains(entry);
+    });
     m_presence = accounts;
     emit presenceChanged();
+    // A newly accepted invitation should turn into a member while the sheet
+    // stays open. Heartbeats with the same roster require no new request.
+    if (joined && canInvite()) refreshMembers();
 }
 
 void ShareCoordinator::handleTransportConnected() {
-    if (!m_transport->connected()) return;
-    if (!m_mapId.isEmpty()) setShareStatus("Connecting");
+    m_liveReady = false;
+    if (m_mapId.isEmpty() || !signedIn()) return;
+    if (m_transport->connected()) {
+        setShareStatus("Connecting");
+        return;
+    }
+    m_presence.clear();
+    emit presenceChanged();
+    if (!m_captureFailed && !m_accessRemoved && m_legacyRecoveryPath.isEmpty())
+        setShareStatus("Offline · reconnecting");
 }
 
 void ShareCoordinator::handleRejected(const QString &code) {
+    if (code == "access_revoked") {
+        m_accessRemoved = true;
+        m_debounce.stop();
+        if (m_session) m_session->markAccessRemoved();
+        m_transport->leave();
+        m_presence.clear();
+        m_members.clear();
+        m_membersLoading = false;
+        m_membersError.clear();
+        emit membersChanged();
+        emit presenceChanged();
+        emit mapChanged();
+        if (m_openingBlank) mapOpenFailed("You no longer have access to this map.");
+        else setShareStatus("Access removed · local changes retained");
+        return;
+    }
     if(m_live) {
-        if(code=="access_revoked") {if(m_session)m_session->markAccessRemoved();m_transport->leave();setShareStatus("Access removed · local changes retained");return;}
         static const QHash<QString,QString> reasons{{"storage_unavailable","server storage unavailable"},{"quota_exceeded","server storage is full"},
             {"invalid_message","server rejected an update"},{"upgrade_required","update Mindarchy to sync"}};
         if(reasons.contains(code)) {setShareStatus("Changes saved on this device · "+reasons.value(code));return;}
@@ -800,15 +1144,22 @@ void ShareCoordinator::handleRejected(const QString &code) {
         submitPayload(m_deviceCounter, m_pendingHash, m_pendingChanges);
         return;
     }
-    if (code == QStringLiteral("access_revoked")) {
-        if (m_session) m_session->markAccessRemoved();
-        m_transport->leave();
-        return;
-    }
     if (code == QStringLiteral("resync_required")) {
         if(m_live){m_transport->leave();m_transport->join(m_mapId);return;}
         m_client->fetchMapState(m_mapId);
     }
+}
+
+void ShareCoordinator::setLinkWarning(const QString &message) {
+    if (m_linkWarning == message) return;
+    m_linkWarning = message;
+    emit linkWarningChanged();
+}
+
+void ShareCoordinator::setAccountNotice(const QString &message) {
+    if (m_accountNotice == message) return;
+    m_accountNotice = message;
+    emit accountNoticeChanged();
 }
 
 void ShareCoordinator::setShareStatus(const QString &status) {
@@ -818,6 +1169,7 @@ void ShareCoordinator::setShareStatus(const QString &status) {
 }
 
 bool ShareCoordinator::captureLiveChanges() {
+    if (m_engine->viewOnly() || m_accessRemoved) return true;
     if (!m_live || !m_session)
         return false;
     const auto current = LiveOperations::normalize(m_engine->documentBytes());
@@ -844,12 +1196,23 @@ bool ShareCoordinator::captureLiveChanges() {
 }
 void ShareCoordinator::handleLiveMessage(const QJsonObject &message) {
     const QString type = message["type"].toString();
+    if (m_mapId.isEmpty() || message["mapId"].toString(m_mapId) != m_mapId) return;
+    if (type == "hello") m_liveReady = false;
+    // The transport delivers the snapshot before joined(). Respect the server's
+    // role before considering any queued edits from an earlier connection.
+    const QString role = message["role"].toString();
+    if (type == "hello" && !role.isEmpty() && role != m_role) {
+        m_role = role;
+        emit mapChanged();
+    }
     const QString epoch = message["epoch"].toString();
     const quint64 revision = message["revision"].toInteger();
     ensureSession();
-    if (!m_session)
-        return;
     m_live = true;
+    if (!m_session) {
+        mapOpenFailed("Couldn’t save changes on this device. Check your available disk space.");
+        return;
+    }
     // A live state may only replace the editor after every local edit is durable
     // in the outbox. Leave the baseline and revision untouched on storage failure.
     if (!captureLiveChanges()) {
@@ -897,15 +1260,16 @@ void ShareCoordinator::handleLiveMessage(const QJsonObject &message) {
     const auto state = QJsonDocument::fromJson(QByteArray::fromBase64(message["state"].toString().toLatin1())).object();
     if (!state.contains("nodes") || !state.contains("props")) {
         if (type == "hello") {
-            setShareStatus("Invalid shared document");
-            emit operationFailed(shareStatus());
+            mapOpenFailed("Invalid shared document");
         }
         return;
     }
     m_baseline = state;
     m_revision = revision;
     auto overlay = m_baseline;
-    for (const auto &row : m_session->pendingForSubmit()) {
+    const auto pending = m_session->pendingForSubmit();
+    for (const auto &row : pending) {
+        if (m_engine->viewOnly()) break;
         auto p = QJsonDocument::fromJson(row.changes).object();
         if (p["version"].toInt() != 2 || !p.contains("ops") || m_applied.contains(p["id"].toString()))
             continue;
@@ -918,16 +1282,19 @@ void ShareCoordinator::handleLiveMessage(const QJsonObject &message) {
     const auto bytes = LiveOperations::project(overlay);
     m_bridge->beginRemoteApply();
     const auto remoteOperations = LiveOperations::diff(m_visible, overlay);
+    // An applied edit remains dirty until a matching durable receipt removes
+    // it from the outbox. Starting sharing on a local draft never saves it.
+    const bool savedOnServer = m_openedFromServer && pending.isEmpty() && m_legacyRecoveryPath.isEmpty();
     bool loaded = m_engine->applyRemoteDocumentBytes(bytes, [remoteOperations](const QByteArray &history) {
         auto canonical = LiveOperations::normalize(history);
         if (!LiveOperations::apply(canonical, remoteOperations))
             return QByteArray();
         return LiveOperations::project(canonical);
     });
+    if (loaded && savedOnServer) m_engine->acknowledgeSharedSave();
     m_bridge->endRemoteApply();
     if (!loaded) {
-        setShareStatus("Invalid shared document");
-        emit operationFailed(shareStatus());
+        mapOpenFailed("Invalid shared document");
         return;
     }
     m_visible = LiveOperations::normalize(m_engine->documentBytes());
@@ -935,6 +1302,9 @@ void ShareCoordinator::handleLiveMessage(const QJsonObject &message) {
         QJsonDocument(QJsonObject{{"liveProtocol", 2}, {"canonical", m_baseline}}).toJson(QJsonDocument::Compact),
         message["seq"].toInteger(), m_deviceCounter + 1);
     if (type == "hello") {
+        m_openingBlank = false;
+        m_openTimeout.stop();
+        m_liveReady = true;
         recordRecentSharedMap(m_mapId);
         emit sharedMapOpened(m_mapId, m_engine->nodes().value(1).text);
     }
@@ -945,7 +1315,8 @@ QString ShareCoordinator::liveStatus() const {
     if (m_captureFailed) return "Could not save changes for synchronization";
     if (!m_legacyRecoveryPath.isEmpty())
         return "Older offline edits need recovery: " + m_legacyRecoveryPath;
-    return m_session && !m_session->pendingForSubmit().isEmpty() ? "Live · saving" : "Saved";
+    if (!m_session || m_session->pendingForSubmit().isEmpty()) return "Saved";
+    return m_engine->viewOnly() ? "You can only view this map. Earlier edits are saved locally." : "Live · saving";
 }
 
 void ShareCoordinator::recoverLegacySnapshots() {

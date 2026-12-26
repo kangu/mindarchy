@@ -1,8 +1,11 @@
 import QtQuick
+import "inset" as Inset
 import QtQuick.Controls
+import QtQuick.Controls.impl as Impl
 import QtQuick.Layouts
 import QtQuick.Dialogs
 import Mindarchy 1.0
+import "ShareStatus.js" as ShareStatus
 
 FocusScope {
     id: window
@@ -46,7 +49,12 @@ FocusScope {
     readonly property bool modalTabBlocked: modalInteraction
     function commitForTabSwitch() { return !modalInteraction && commitEditor("") }
     function focusDocument() { canvas.forceActiveFocus() }
-    function openShareDialog() { if (commitEditor("")) shareDialog.open() }
+    function openShareDialog(library) {
+        if (!commitEditor("")) return
+        notes.commitNotes()
+        shareDialog.mapTitle = share.currentMapTitle()
+        shareDialog.openTab(library || welcomeVisible ? 1 : 0)
+    }
     function startWelcomeMap() {
         // The workspace may just have been unhidden from Welcome. Wait one
         // layout turn so fit and root centering use its final canvas size.
@@ -198,48 +206,35 @@ FocusScope {
         return controller.themeId === id
     }
 
-    component SmallButton: Button {
-        implicitHeight: 32
+    component SmallButton: Inset.Button {
+        compact: true
         font.pixelSize: 12
-        focusPolicy: Qt.NoFocus
-        background: Rectangle {
-            radius: 6
-            color: parent.down ? (ShellTheme.colors["#35505a"] || "#35505a") : parent.hovered ? (ShellTheme.colors["#2a3d48"] || "#2a3d48") : (ShellTheme.colors["#22313b"] || "#22313b")
-            border.color: parent.checked ? window.accent : (ShellTheme.colors["#32434d"] || "#32434d")
-            opacity: parent.enabled ? 1 : 0.4
-        }
-        contentItem: Text { text: parent.text; color: parent.enabled ? window.ink : (ShellTheme.colors["#647783"] || "#647783"); font: parent.font; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
     }
-    component IconButton: Button {
+    component IconButton: Inset.Button {
         id: iconButton
         required property string iconName
-        property bool showFocusFeedback: true
         implicitWidth: 36; implicitHeight: 36
-        padding: 8
+        padding: 6; horizontalPadding: 6
         focusPolicy: Qt.StrongFocus
-        hoverEnabled: true
+        flat: true
         Accessible.name: text
-        ToolTip.visible: hovered || (showFocusFeedback && activeFocus)
+        ToolTip.visible: hovered || showFocusFeedback
         ToolTip.delay: hovered ? 500 : 0
         ToolTip.text: text
-        background: Rectangle {
-            radius: 7
-            color: iconButton.down ? (ShellTheme.colors["#35505a"] || "#35505a") : iconButton.checked ? (ShellTheme.colors["#29463f"] || "#29463f") : iconButton.hovered ? (ShellTheme.colors["#2a3d48"] || "#2a3d48") : "transparent"
-            border.width: (iconButton.showFocusFeedback && iconButton.activeFocus) || iconButton.checked ? 1 : 0
-            border.color: window.accent
-        }
-        icon.source: iconButton.iconName.length ? "qrc:/qml/icons/" + iconButton.iconName + ".svg" : ""
-        icon.color: window.ink
-        icon.width: 24; icon.height: 24
+        icon.source: iconName.length ? "qrc:/qml/icons/" + iconName + ".svg" : ""
+        icon.width: 19; icon.height: 19
         display: AbstractButton.IconOnly
     }
-    component ZoomMenuItem: MenuItem {
-        id: zoomItem
-        property string hint: ""
+    component ZoomMenuItem: Inset.MenuItem {
         width: parent.width
         highlighted: hovered || activeFocus
-        icon.color: window.ink
-        Label { anchors.right: parent.right; anchors.rightMargin: 12; anchors.verticalCenter: parent.verticalCenter; text: zoomItem.hint; color: window.muted; font.pixelSize: 11 }
+    }
+    component ToolbarPair: Rectangle {
+        default property alias buttons: pair.data
+        implicitWidth: pair.implicitWidth + 2; implicitHeight: pair.implicitHeight + 2
+        radius: Inset.Style.radius; color: Inset.Style.surface; border.color: Inset.Style.line
+        Row { id: pair; anchors.centerIn: parent; spacing: 1 }
+        Rectangle { anchors.centerIn: parent; width: 1; height: 17; color: Inset.Style.line }
     }
     // Reachable from the keyboard (F6, then Left/Right or Tab) without taking
     // focus from the canvas on mouse clicks.
@@ -250,7 +245,23 @@ FocusScope {
         Keys.onLeftPressed: { var previous = nextItemInFocusChain(false); if (previous) previous.forceActiveFocus(Qt.BacktabFocusReason) }
         Keys.onEscapePressed: canvas.forceActiveFocus()
         implicitWidth: window.width < 800 ? 32 : 36
-        implicitHeight: implicitWidth
+        implicitHeight: window.width < 800 ? 32 : 36
+    }
+    component MenuButton: ToolbarButton {
+        id: trigger
+        flat: false
+        display: AbstractButton.TextBesideIcon
+        readonly property bool narrow: window.width < 800
+        rightPadding: narrow ? 21 : 27
+        leftPadding: narrow ? 7 : 10
+        spacing: narrow ? 5 : 7
+        implicitWidth: narrow ? 83 : 98
+        Impl.ColorImage {
+            anchors.right: parent.right; anchors.rightMargin: trigger.narrow ? 5 : 9; anchors.verticalCenter: parent.verticalCenter
+            sourceSize: Qt.size(15,15); color: trigger.labelColor
+            rotation: trigger.checked ? -90 : 90
+            source: "qrc:/qml/icons/chevron-right.svg"
+        }
     }
     component MapOptionBar: Rectangle {
         id: bar
@@ -259,35 +270,49 @@ FocusScope {
         property string optionPrefix: "map-option-"
         signal chosen(string value)
         Layout.fillWidth: true
-        implicitHeight: 42
-        radius: 8; color: (ShellTheme.colors["#122029"] || "#122029"); border.color: (ShellTheme.colors["#2a3943"] || "#2a3943")
+        implicitHeight: 62
+        radius: 10; color: Inset.Style.well; border.color: Inset.Style.line
         RowLayout {
             anchors.fill: parent; anchors.margins: 3; spacing: 3
             Repeater {
                 id: mapOptions
                 model: bar.options
                 delegate: IconButton {
+                    id: optionButton
                     required property var modelData
                     required property int index
                     objectName: bar.optionPrefix + modelData.value
                     Layout.fillWidth: true; Layout.fillHeight: true
+                    Layout.preferredWidth: 0
                     iconName: ""; text: modelData.label
+                    horizontalPadding: 1; verticalPadding: 3
                     checked: bar.selectedValue === modelData.value
                     Accessible.role: Accessible.RadioButton
                     Accessible.checked: checked
                     onClicked: bar.chosen(modelData.value)
                     Keys.onLeftPressed: { if(index>0) { mapOptions.itemAt(index-1).forceActiveFocus(); bar.chosen(bar.options[index-1].value) } }
                     Keys.onRightPressed: { if(index+1<bar.options.length) { mapOptions.itemAt(index+1).forceActiveFocus(); bar.chosen(bar.options[index+1].value) } }
-                    contentItem: Image {
-                        source: "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="' + window.ink + '" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="' + modelData.path + '"/></svg>')
-                        sourceSize: Qt.size(24,24); fillMode: Image.PreserveAspectFit
-                        opacity: bar.enabled ? 1 : 0.3
+                    contentItem: ColumnLayout {
+                        spacing: 3
+                        Image {
+                            Layout.alignment: Qt.AlignHCenter
+                            source: "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="' + optionButton.labelColor + '" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="' + optionButton.modelData.path + '"/></svg>')
+                            sourceSize: Qt.size(20,20)
+                        }
+                        Text {
+                            objectName: optionButton.objectName + "-label"
+                            Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter
+                            text: optionButton.modelData.value.charAt(0).toUpperCase() + optionButton.modelData.value.slice(1)
+                            color: optionButton.labelColor; elide: Text.ElideRight
+                            font.family: Inset.Style.family; font.pixelSize: 12
+                            font.weight: optionButton.checked ? Font.DemiBold : Font.Medium
+                        }
                     }
                 }
             }
         }
     }
-    component Caption: Label { color: window.muted; font.pixelSize: 10; font.letterSpacing: 1.3; font.bold: true }
+    component Caption: Label { color: Inset.Style.muted; font.family: Inset.Style.family; font.pixelSize: 11; font.letterSpacing: 1.3; font.bold: true }
     component Rule: Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: (ShellTheme.colors["#2a3943"] || "#2a3943") }
 
     property bool searchOpen: false
@@ -324,8 +349,8 @@ FocusScope {
     Shortcut { enabled: window.visible && window.enabled; sequences: [StandardKey.Quit]; onActivated: controller.quitRequested() }
     Shortcut { enabled: window.visible && window.enabled; sequences: [StandardKey.Open]; onActivated: openDialog.open() }
     Shortcut { enabled: window.visible && window.enabled; sequences: [StandardKey.Save]; onActivated: window.saveDocument(false) }
-    Shortcut { sequences: [StandardKey.Undo]; enabled: window.visible && window.enabled && !editor.activeFocus && !notes.activeFocus && !resourcePanel.editingResource; onActivated: controller.undo() }
-    Shortcut { sequences: [StandardKey.Redo]; enabled: window.visible && window.enabled && !editor.activeFocus && !notes.activeFocus && !resourcePanel.editingResource; onActivated: controller.redo() }
+    Shortcut { sequences: [StandardKey.Undo]; enabled: window.visible && window.enabled && !window.modalInteraction && !editor.activeFocus && !notes.activeFocus && !resourcePanel.editingResource; onActivated: controller.undo() }
+    Shortcut { sequences: [StandardKey.Redo]; enabled: window.visible && window.enabled && !window.modalInteraction && !editor.activeFocus && !notes.activeFocus && !resourcePanel.editingResource; onActivated: controller.redo() }
 
     DateEntryDialog { id: dateDialog; controller: window.controller; canvas: canvas; parent: window.hostWindow.Overlay.overlay }
 
@@ -344,15 +369,15 @@ FocusScope {
         x: Math.max(12, parent.width - width - 20); y: 18
         width: Math.min(420, parent.width - 24); padding: 14
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-        background: Rectangle { radius: 12; color: ShellTheme.colors["#17232c"] || "#14242f"; border.color: ShellTheme.colors["#35505a"] || "#31505e" }
+        background: Inset.Surface {}
         contentItem: RowLayout {
             spacing: 12
             Label { Layout.fillWidth: true; elide: Text.ElideRight; text: "Coding update · " + window.codingUpdateTitle }
-            Button {
+            Inset.Button {
                 text: "Show update"
                 onClicked: { canvas.revealNode(window.codingUpdateNodeId || window.codingUpdateRootId); codingUpdateToast.close() }
             }
-            ToolButton { objectName: "dismissCodingUpdate"; text: "×"; onClicked: codingUpdateToast.close() }
+            Inset.ToolButton { objectName: "dismissCodingUpdate"; text: "×"; onClicked: codingUpdateToast.close() }
         }
         Timer { interval: 12000; running: codingUpdateToast.opened; onTriggered: codingUpdateToast.close() }
     }
@@ -365,16 +390,32 @@ FocusScope {
         width: Math.min(480, window.width - 40)
         x: (parent.width-width)/2; y: (parent.height-height)/2
         title: "Save changes before closing?"
+        header: null
+        padding: 24
+        background: Inset.Surface {}
         contentItem: ColumnLayout {
-            spacing: 20
-            Image { source: "qrc:/assets/icons/mindarchy-64.png"; Layout.alignment: Qt.AlignHCenter; Layout.preferredWidth: 64; Layout.preferredHeight: 64 }
-            Label { text: "Your changes will be lost if you don’t save them."; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+            spacing: 24
             RowLayout {
-                Layout.fillWidth: true
-                Button { objectName: "closeDiscard"; text: "Discard"; palette.buttonText: (ShellTheme.colors["#f08b83"] || "#f08b83"); onClicked: window.approveClose() }
+                spacing: 16
+                Image { source: "qrc:/assets/icons/mindarchy-64.png"; Layout.preferredWidth: 52; Layout.preferredHeight: 52 }
+                ColumnLayout {
+                    spacing: 5
+                    Label {
+                        Layout.fillWidth: true; text: closeDialog.title; wrapMode: Text.WordWrap
+                        font.family: Inset.Style.family; font.pixelSize: 19; font.weight: Font.DemiBold; color: Inset.Style.ink
+                    }
+                    Label {
+                        text: "Your changes will be lost if you don’t save them."; wrapMode: Text.WordWrap; Layout.fillWidth: true
+                        font.family: Inset.Style.family; font.pixelSize: 14; color: Inset.Style.muted
+                    }
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true; spacing: 8
+                Inset.Button { objectName: "closeDiscard"; text: "Discard"; flat: true; destructive: true; onClicked: window.approveClose() }
                 Item { Layout.fillWidth: true }
-                Button { objectName: "closeCancel"; text: "Cancel"; onClicked: window.cancelClose() }
-                Button { objectName: "closeSave"; text: "Save"; highlighted: true; onClicked: window.saveBeforeClosing() }
+                Inset.Button { objectName: "closeCancel"; text: "Cancel"; Layout.preferredWidth: 88; onClicked: window.cancelClose() }
+                Inset.Button { objectName: "closeSave"; text: "Save"; Layout.preferredWidth: 88; highlighted: true; onClicked: window.saveBeforeClosing() }
             }
         }
     }
@@ -397,37 +438,9 @@ FocusScope {
 
     ShareDialog {
         id: shareDialog
-        mapTitle: controller.documentName
         parent: Overlay.overlay
-        anchors.centerIn: parent
-    }
-
-    SharedMaps {
-        id: sharedMapNotifications
-        parent: Overlay.overlay
-        x: Math.max(8, Math.min(shareButton.mapToItem(Overlay.overlay, 0, 0).x,
-                                Overlay.overlay.width - width - 8))
-        y: Math.max(8, Math.min(shareButton.mapToItem(Overlay.overlay, 0, shareButton.height).y + 6,
-                                Overlay.overlay.height - height - 8))
-        model: typeof share !== "undefined" && share ? share.unreadSharedMaps : []
-        onMapRequested: function(mapId) {
-            if (!window.commitEditor("")) return
-            share.openSharedMap(mapId)
-            close()
-        }
-        onInvitationRequested: function(token) {
-            if (!window.commitEditor("")) return
-            share.acceptInvitation(token)
-            close()
-        }
-        onDismissRequested: {
-            share.dismissSharedMapNotifications()
-            close()
-        }
-        onManageSharingRequested: {
-            close()
-            if (window.commitEditor("")) shareDialog.openTab(1)
-        }
+        libraryOnly: window.welcomeVisible
+        onClosed: if (!window.welcomeVisible) canvas.forceActiveFocus()
     }
 
     ColumnLayout {
@@ -436,6 +449,7 @@ FocusScope {
             objectName: "mainToolbar"
             Layout.fillWidth: true; implicitHeight: 60
             color: ShellTheme.colors["#19242d"] || "#19242d"
+            Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Inset.Style.line }
             MouseArea {
                 objectName: "headerDragArea"
                 anchors.fill: parent
@@ -492,10 +506,16 @@ FocusScope {
                             visible: Qt.platform.os === "linux"; iconName: "menu"; text: "Application menu"
                             checked: applicationMenu.visible
                             onClicked: applicationMenu.visible ? applicationMenu.close() : applicationMenu.open()
-                            Menu {
+                            Inset.Menu {
                                 id: applicationMenu; objectName: "applicationMenu"
                                 y: applicationMenuButton.height+4; x: applicationMenuButton.width-width
-                                Component.onCompleted: { if(Qt.platform.os === "linux") { addMenu(desktopMenus.fileMenu); addMenu(desktopMenus.windowMenu); addMenu(desktopMenus.helpMenu) } }
+                                implicitWidth: 190
+                                Component.onCompleted: {
+                                    if (Qt.platform.os !== "linux") return
+                                    applicationMenu.addMenu(desktopMenus.fileMenu)
+                                    applicationMenu.addMenu(desktopMenus.windowMenu)
+                                    applicationMenu.addMenu(desktopMenus.helpMenu)
+                                }
                             }
                         }
             Flickable {
@@ -559,92 +579,95 @@ FocusScope {
                                 }
                             }
                         }
-                        ToolbarButton {
+                        MenuButton {
                             id: fileButton; objectName: "fileMenuButton"
-                            iconName: "files"; text: "File  ▾"
+                            iconName: "files"; text: "File"
                             Accessible.name: "File menu"
-                            ToolTip.text: "New, open, save and export"
-                            display: AbstractButton.TextBesideIcon
-                            implicitWidth: 92; implicitHeight: window.width < 800 ? 32 : 36; font.pixelSize: 13
+                            ToolTip.text: "New, open, recent maps, save and export"
                             checked: fileMenu.visible
                             onClicked: fileMenu.visible ? fileMenu.close() : fileMenu.open()
                             Keys.onDownPressed: fileMenu.open()
                             Keys.onReturnPressed: fileMenu.open()
-                            Menu {
+                            Inset.Menu {
                                 id: fileMenu; objectName: "fileActionsMenu"
-                                y: fileButton.height + 8; x: 0; width: 240; padding: 6
+                                y: fileButton.height + 8; x: 0; width: 252
                                 closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
                                 onOpened: { currentIndex = 0; fileNew.forceActiveFocus() }
-                                background: Rectangle {
-                                    radius: 10
-                                    color: ShellTheme.colors["#172129"] || "#172129"
-                                    border.color: ShellTheme.colors["#34434c"] || "#34434c"
-                                }
-                                MenuItem {
+                                Inset.MenuItem {
                                     id: fileNew; objectName: "newDocumentButton"
+                                    hint: (window.integratedMacToolbar ? "⌘+" : "Ctrl+") + "N"
                                     text: "New map"; icon.source: "qrc:/qml/icons/file-plus-2.svg"; icon.color: window.ink
                                     onTriggered: { fileMenu.close(); if (window.commitEditor("")) controller.newDocumentRequested() }
                                 }
-                                MenuItem {
+                                Inset.MenuItem {
                                     objectName: "openDocumentButton"
+                                    hint: (window.integratedMacToolbar ? "⌘+" : "Ctrl+") + "O"
                                     text: "Open map…"; icon.source: "qrc:/qml/icons/folder-open.svg"; icon.color: window.ink
                                     onTriggered: { fileMenu.close(); openDialog.open() }
                                 }
-                                MenuSeparator {}
-                                MenuItem {
+                                RecentMenu {
+                                    objectName: "toolbarRecentMenu"
+                                    controller: window.controller
+                                    actionPrefix: "toolbar"
+                                    onChosen: function(path) {
+                                        fileMenu.close()
+                                        if (!window.commitEditor("")) return
+                                        notes.commitNotes()
+                                        window.controller.requestOpenDocument(path)
+                                    }
+                                    onCleared: { fileMenu.close(); window.hostWindow.refreshWelcome() }
+                                }
+                                Inset.Separator {}
+                                Inset.MenuItem {
                                     objectName: "saveDocumentButton"
+                                    hint: (window.integratedMacToolbar ? "⌘+" : "Ctrl+") + "S"
                                     text: "Save map"; icon.source: "qrc:/qml/icons/save.svg"; icon.color: window.ink
                                     onTriggered: { fileMenu.close(); window.saveDocument(false) }
                                 }
-                                MenuItem {
+                                Inset.MenuItem {
                                     objectName: "exportDocumentButton"
                                     text: "Export map as PNG…"; icon.source: "qrc:/qml/icons/image-down.svg"; icon.color: window.ink
                                     onTriggered: { fileMenu.close(); if (window.commitEditor("")) imageDialog.open() }
                                 }
-                                MenuSeparator {}
-                                MenuItem {
+                                Inset.Separator {}
+                                Inset.MenuItem {
                                     id: fileQuit; objectName: "quitMindarchyButton"
+                                    hint: (window.integratedMacToolbar ? "⌘+" : "Ctrl+") + "Q"
                                     text: Qt.platform.os === "windows" ? "Exit Mindarchy" : "Quit Mindarchy"; icon.source: "qrc:/qml/icons/log-out.svg"; icon.color: window.ink
                                     onTriggered: { fileMenu.close(); if (window.commitEditor("")) controller.quitRequested() }
                                 }
                             }
                         }
-                        ToolbarButton {
+                        MenuButton {
                             id: addMenuButton; objectName: "addMenuButton"
-                            iconName: "plus"; text: "Add  ▾"
+                            enabled: !controller.viewOnly
+                            iconName: "plus"; text: "Add"
                             Accessible.name: "Add menu"
                             ToolTip.text: "New child, template or sibling nodes"
-                            display: AbstractButton.TextBesideIcon
-                            implicitWidth: 92; implicitHeight: window.width < 800 ? 32 : 36; font.pixelSize: 13
                             checked: addMenu.visible
                             onClicked: addMenu.visible ? addMenu.close() : addMenu.open()
                             Keys.onDownPressed: addMenu.open()
                             Keys.onReturnPressed: addMenu.open()
-                            Menu {
+                            Inset.Menu {
                                 id: addMenu; objectName: "addActionsMenu"
-                                y: addMenuButton.height + 8; x: 0; width: 240; padding: 6
+                                y: addMenuButton.height + 8; x: 0; width: 252
                                 closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
                                 onOpened: { currentIndex = 0; addChildItem.forceActiveFocus() }
-                                background: Rectangle {
-                                    radius: 10
-                                    color: ShellTheme.colors["#172129"] || "#172129"
-                                    border.color: ShellTheme.colors["#34434c"] || "#34434c"
-                                }
-                                MenuItem {
+                                Inset.MenuItem {
                                     id: addChildItem; objectName: "addChildButton"
-                                    text: "Add child"; icon.source: "qrc:/qml/icons/corner-down-right.svg"; icon.color: window.ink
+                                    text: "Add child"; hint: "Tab"; icon.source: "qrc:/qml/icons/corner-down-right.svg"; icon.color: window.ink
                                     onTriggered: { addMenu.close(); if (!window.commitEditor("")) return; canvas.forceActiveFocus(); controller.addChild() }
                                 }
-                                MenuItem {
+                                Inset.MenuItem {
                                     id: nodeTemplatesItem; objectName: "nodeTemplatesButton"
                                     text: "Add node template"; icon.source: "qrc:/qml/icons/calendar-week.svg"; icon.color: window.ink
                                     enabled: controller.selection.length === 1
                                     onTriggered: { addMenu.close(); if (!window.commitEditor("")) return;
                                         nodeTemplateDialog.open() }
                                 }
-                                MenuItem {
+                                Inset.MenuItem {
                                     objectName: "addSiblingButton"
-                                    text: "Add sibling"; icon.source: "qrc:/qml/icons/list-plus.svg"; icon.color: window.ink
+                                    text: "Add sibling"; hint: window.integratedMacToolbar ? "Return" : "Enter"; icon.source: "qrc:/qml/icons/list-plus.svg"; icon.color: window.ink
                                     onTriggered: { addMenu.close(); if (!window.commitEditor("")) return; canvas.forceActiveFocus(); controller.addSibling() }
                                 }
                             }
@@ -656,11 +679,20 @@ FocusScope {
                         ToolbarButton {
                             id: shareButton; objectName: "shareButton"
                             iconName: "share"
-                            readonly property int unreadCount: typeof share !== "undefined" && share && share.signedIn ? share.unreadSharedMaps.length : 0
-                            // The button always shares; the badge opens what was shared with you.
-                            text: unreadCount > 0 ? "Share map · " + unreadCount + " new shared with you" : "Share map"
-                            checked: shareDialog.visible
-                            onClicked: { if (window.commitEditor("")) shareDialog.open() }
+                            readonly property bool linked: shareDialog.sharingActive
+                            readonly property string sync: linked ? ShareStatus.summary(share.signedIn, share.shareStatus, controller.viewOnly) : ""
+                            readonly property int unreadCount: shareDialog.unreadCount
+                            readonly property bool showText: window.width >= 1100 || (linked && (controller.viewOnly || window.width >= 860))
+                            implicitWidth: showText ? Math.max(84, implicitContentWidth + 26) : window.width < 800 ? 32 : 36
+                            implicitHeight: window.width < 800 ? 32 : 36
+                            display: showText ? AbstractButton.TextBesideIcon : AbstractButton.IconOnly
+                            text: linked ? sync : "Share"
+                            readonly property string description: (linked ? "Sharing · " + ShareStatus.detail(share.signedIn, share.shareStatus, controller.viewOnly) : "Share map")
+                                + (unreadCount ? " · " + unreadCount + " new" : "")
+                            Accessible.name: description
+                            ToolTip.text: description
+                            checked: shareDialog.visible || linked
+                            onClicked: window.openShareDialog(false)
                             Rectangle {
                                 objectName: "shareNotificationBadge"
                                 visible: shareButton.unreadCount > 0
@@ -689,7 +721,7 @@ FocusScope {
                                     cursorShape: Qt.PointingHandCursor
                                     Accessible.role: Accessible.Button
                                     Accessible.name: "Show maps shared with you"
-                                    onClicked: sharedMapNotifications.open()
+                                    onClicked: window.openShareDialog(true)
                                 }
                             }
                         }
@@ -702,10 +734,19 @@ FocusScope {
                             Math.min((window.width - width) / 2 - toolbarViewport.x,
                                 panelActions.x - width - toolbarRow.groupGap))
                         height: parent.height; width: implicitWidth; spacing: window.width < 800 ? 4 : 6
-                        ToolbarButton { iconName: "undo-2"; text: "Undo"; enabled: controller.canUndo; onClicked: { if (!window.commitEditor("")) return; controller.undo() } }
-                        ToolbarButton { iconName: "redo-2"; text: "Redo"; enabled: controller.canRedo; onClicked: { if (!window.commitEditor("")) return; controller.redo() } }
-                        Rectangle { implicitWidth: 1; implicitHeight: 24; color: (ShellTheme.colors["#34434c"] || "#34434c") }
-                        ToolbarButton { iconName: controller.selectedFolded ? "unfold-vertical" : "fold-vertical"; enabled: controller.selection.length > 0; text: controller.selectedFolded ? "Expand branch" : "Fold branch"; onClicked: { if (!window.commitEditor("")) return; controller.toggleFold() } }
+                        ToolbarPair {
+                            objectName: "historyActions"
+                            enabled: !controller.viewOnly
+                            ToolbarButton { iconName: "undo-2"; text: "Undo"; enabled: controller.canUndo; onClicked: { if (!window.commitEditor("")) return; controller.undo() } }
+                            ToolbarButton { iconName: "redo-2"; text: "Redo"; enabled: controller.canRedo; onClicked: { if (!window.commitEditor("")) return; controller.redo() } }
+                        }
+                        ToolbarButton {
+                            objectName: "foldBranch"
+                            iconName: controller.selectedFolded ? "unfold-vertical" : "fold-vertical"
+                            enabled: controller.selection.length > 0
+                            text: controller.selectedFolded ? "Expand branch" : "Fold branch"
+                            onClicked: { if (!window.commitEditor("")) return; controller.toggleFold() }
+                        }
                     }
                     RowLayout {
                         id: panelActions; objectName: "panelActions"
@@ -723,57 +764,48 @@ FocusScope {
                                 Keys.onEscapePressed: { window.searchOpen=false; searchDelay.stop(); canvas.clearSearchHighlight(); searchFlash.stop(); searchHighlight.opacity=0; canvas.forceActiveFocus() }
                             }
                             Label { objectName: "searchResultCount"; text: searchField.text.trim().length ? (window.searchResults.length ? (window.searchIndex+1) + " / " + window.searchResults.length : "No matches") : ""; color: window.muted }
-                            ToolButton { text: "×"; Accessible.name: "Close search"; focusPolicy: Qt.NoFocus
-                                background: Rectangle { radius: 6; color: parent.down ? (ShellTheme.colors["#35505a"] || "#35505a") : parent.hovered ? (ShellTheme.colors["#2a3d48"] || "#2a3d48") : "transparent" }
- onClicked: { window.searchOpen=false; searchDelay.stop(); canvas.clearSearchHighlight(); searchFlash.stop(); searchHighlight.opacity=0; canvas.forceActiveFocus() } }
+                            Inset.ToolButton { text: "×"; Accessible.name: "Close search"; focusPolicy: Qt.NoFocus
+                                onClicked: { window.searchOpen=false; searchDelay.stop(); canvas.clearSearchHighlight(); searchFlash.stop(); searchHighlight.opacity=0; canvas.forceActiveFocus() } }
                         }
                         RowLayout {
                             id: zoomControls; objectName: "zoomControls"; spacing: 0
-                            ToolbarButton {
+                            MenuButton {
                                 id: zoomButton; objectName: "zoomPercentage"
-                                iconName: ""; text: "Zoom options"; Layout.preferredWidth: 76
+                                iconName: ""; Layout.preferredWidth: 78; font.pixelSize: 13
+                                text: (canvas.zoom * 100).toFixed(canvas.zoom < .1 ? 2 : 0) + "%"
+                                Accessible.name: "Zoom options, " + text
                                 checked: zoomMenu.visible
                                 ToolTip.visible: hovered && !zoomMenu.visible
+                                ToolTip.text: "Zoom options"
                                 onClicked: zoomMenu.visible ? zoomMenu.close() : zoomMenu.open()
-                                contentItem: RowLayout {
-                                    spacing: 6
-                                    Text {
-                                        Layout.fillWidth: true
-                                        text: (canvas.zoom * 100).toFixed(canvas.zoom < .1 ? 2 : 0) + "%"
-                                        color: window.ink; font.pixelSize: 12
-                                        horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
-                                    }
-                                    Text { text: "▾"; color: window.ink; font.pixelSize: 12 }
-                                }
                                 Popup {
                                     id: zoomMenu; objectName: "zoomMenu"
                                     focus: true
                                     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
                                     onOpened: zoomInItem.forceActiveFocus()
                                     y: zoomButton.height + 4; x: zoomButton.width - width
-                                    width: 200; padding: 4
-                                    background: Rectangle {
-                                        radius: 8; color: window.hostWindow.palette.window
-                                        border.color: (ShellTheme.colors["#34434c"] || "#34434c")
-                                    }
+                                    width: 228; padding: 6
+                                    background: Inset.Surface {}
                                     contentItem: Column {
                                         ZoomMenuItem { id: zoomInItem; objectName: "zoomInAction"; text: "Zoom In"; hint: "+"; icon.source: "qrc:/qml/icons/zoom-in.svg"; onClicked: canvas.zoomIn(); KeyNavigation.down: zoomOutItem; KeyNavigation.up: zoomFitItem }
                                         ZoomMenuItem { id: zoomOutItem; objectName: "zoomOutAction"; text: "Zoom Out"; hint: "−"; icon.source: "qrc:/qml/icons/zoom-out.svg"; onClicked: canvas.zoomOut(); KeyNavigation.down: zoomActualItem; KeyNavigation.up: zoomInItem }
-                                        MenuSeparator { width: parent.width }
+                                        Inset.Separator { width: parent.width }
                                         ZoomMenuItem { id: zoomActualItem; objectName: "zoomActualSizeAction"; text: "Actual Size (100%)"; icon.source: "qrc:/qml/icons/scan.svg"; onClicked: { canvas.resetZoom(); zoomMenu.close() } KeyNavigation.down: zoomFitItem; KeyNavigation.up: zoomOutItem }
-                                        ZoomMenuItem { id: zoomFitItem; objectName: "zoomFitAction"; text: "Fit Map"; hint: "0"; icon.source: "qrc:/qml/icons/maximize.svg"; onClicked: { canvas.fit(); zoomMenu.close() } KeyNavigation.down: zoomInItem; KeyNavigation.up: zoomActualItem }
+                                        ZoomMenuItem { id: zoomFitItem; objectName: "zoomFitAction"; text: "Fit Map"; hint: controller.selectedId > 0 ? "" : "0"; icon.source: "qrc:/qml/icons/maximize.svg"; onClicked: { canvas.fit(); zoomMenu.close() } KeyNavigation.down: zoomInItem; KeyNavigation.up: zoomActualItem }
                                     }
                                 }
                             }
                         }
                         Rectangle { implicitWidth: 1; implicitHeight: 24; color: (ShellTheme.colors["#34434c"] || "#34434c"); Layout.leftMargin: 4; Layout.rightMargin: 4 }
-                        ToolbarButton {
-                            objectName: "outlineToggle"; iconName: "panel-left"; checkable: true; checked: window.outlineVisible
-                            enabled: window.width >= 545
-                            text: enabled ? "Toggle outline" : "Outline needs a wider window"
-                            onClicked: window.hostWindow.outlineVisible = !window.hostWindow.outlineVisible
+                        ToolbarPair {
+                            ToolbarButton {
+                                objectName: "outlineToggle"; iconName: "panel-left"; checkable: true; checked: window.outlineVisible
+                                enabled: window.width >= 545
+                                text: enabled ? "Toggle outline" : "Outline needs a wider window"
+                                onClicked: window.hostWindow.outlineVisible = !window.hostWindow.outlineVisible
+                            }
+                            ToolbarButton { iconName: "panel-right"; text: "Toggle inspector"; checkable: true; checked: window.inspectorVisible; onClicked: window.hostWindow.inspectorVisible = !window.hostWindow.inspectorVisible }
                         }
-                        ToolbarButton { iconName: "panel-right"; text: "Toggle inspector"; checkable: true; checked: window.inspectorVisible; onClicked: window.hostWindow.inspectorVisible = !window.hostWindow.inspectorVisible }
 
                     }
                 }
@@ -860,7 +892,7 @@ FocusScope {
                         id: errorLabel; anchors.left: parent.left; anchors.right: errorDismiss.left; anchors.verticalCenter: parent.verticalCenter; anchors.margins: 10
                         text: controller.error; color: ShellTheme.colors["#ffd3c7"] || "#ffd3c7"; wrapMode: Text.Wrap
                     }
-                    ToolButton {
+                    Inset.ToolButton {
                         id: errorDismiss; objectName: "documentErrorDismiss"
                         anchors.right: parent.right; anchors.rightMargin: 6; anchors.verticalCenter: parent.verticalCenter
                         text: "✕"; focusPolicy: Qt.NoFocus; Accessible.name: "Dismiss error"
@@ -883,23 +915,25 @@ FocusScope {
                                 id: crumbs; height: parent.height; spacing: 4
                                 Repeater {
                                     model: canvas.focusBreadcrumb
-                                    Button {
+                                    Inset.Button {
                                         required property var modelData
-                                        text: modelData.text; height: 32
+                                        compact: true; text: modelData.text; height: 32
                                         width: Math.min(220,implicitWidth)
                                         onClicked: { if(window.commitEditor("")) canvas.focusBranch(modelData.id); canvas.forceActiveFocus() }
                                     }
                                 }
                             }
                         }
-                        Button { text: "Exit Focus · Esc"; onClicked: { if(window.commitEditor("")) canvas.exitFocus();canvas.forceActiveFocus() } }
+                        Inset.Button { compact: true; text: "Exit Focus · Esc"; onClicked: { if(window.commitEditor("")) canvas.exitFocus();canvas.forceActiveFocus() } }
                     }
                 }
                 MindCanvas {
                     id: canvas; objectName: "mindCanvas"; anchors.fill: parent; anchors.topMargin: documentStrip.height; engine: window.controller; focus: true
                     PresenceStrip {
                         objectName: "presenceStrip"
-                        participants: share.presence
+                        participants: typeof share !== "undefined" && share
+                            ? share.presence.filter(person => (person.id || person.accountId || person) !== share.accountName)
+                            : []
                         visible: participants && participants.length > 0
                         anchors.top: parent.top; anchors.right: parent.right
                         anchors.margins: 12
@@ -957,7 +991,7 @@ FocusScope {
                         text: Qt.platform.os === "osx" ? qsTr("Split into sentences · ⇧⌘J") : qsTr("Split into sentences · Ctrl+Shift+J")
                         property color controlFill: canvas.creationHandleFill
                         property color controlInk: controller.canvasColor
-                        readonly property bool selectionCanSplit: controller.selection.length === 1 &&
+                        readonly property bool selectionCanSplit: !controller.viewOnly && controller.selection.length === 1 &&
                             controller.selectedSentenceCount > 1
                         property bool actionAvailable: selectionCanSplit &&
                             canvas.selectedNodeActionRect.width > 0 && !canvas.editing
@@ -1098,9 +1132,11 @@ FocusScope {
                     Caption { text: "INSPECTOR" }
                     TabBar {
                         id: inspectorTabs; objectName: "inspectorTabs"; Layout.fillWidth: true
-                        TabButton { text: "Map"; icon.source: "qrc:/qml/icons/inspector-map.svg"; icon.width: 16; icon.height: 16; icon.color: window.ink; spacing: 4; leftPadding: 3; rightPadding: 3 }
-                        TabButton { text: "Node"; icon.source: "qrc:/qml/icons/inspector-node.svg"; icon.width: 16; icon.height: 16; icon.color: window.ink; spacing: 4; leftPadding: 3; rightPadding: 3 }
-                        TabButton { text: "Theme"; objectName: "themesTab"; icon.source: "qrc:/qml/icons/inspector-themes.svg"; icon.width: 16; icon.height: 16; icon.color: window.ink; spacing: 4; leftPadding: 3; rightPadding: 3 }
+                        padding: 3
+                        background: Rectangle { radius: 10; color: Inset.Style.well; border.color: Inset.Style.line }
+                        Inset.TabButton { text: "Map"; icon.source: "qrc:/qml/icons/inspector-map.svg" }
+                        Inset.TabButton { text: "Node"; icon.source: "qrc:/qml/icons/inspector-node.svg" }
+                        Inset.TabButton { text: "Theme"; objectName: "themesTab"; icon.source: "qrc:/qml/icons/inspector-themes.svg" }
                     }
                     ScrollView {
                         objectName: "inspectorScroll"
@@ -1109,6 +1145,7 @@ FocusScope {
                         ColumnLayout {
                             width: parent.width; spacing: 18
                             ColumnLayout {
+                                enabled: !controller.viewOnly
                                 visible: inspectorTabs.currentIndex === 0; Layout.fillWidth: true; spacing: 12
                                 Caption { text: "DIRECTION" }
                                 MapOptionBar { selectedValue: controller.layout; options: [{"value": "Horizontal", "label": "Horizontal \u2014 branches expand sideways", "path": "M3 10h5v4H3z M16 3h5v4h-5z M16 17h5v4h-5z M8 12h4 M12 5v14 M12 5h4 M12 19h4"}, {"value": "Vertical", "label": "Vertical \u2014 branches expand downward", "path": "M10 3h4v5h-4z M3 16h4v5H3z M17 16h4v5h-4z M12 8v4 M5 12h14 M5 12v4 M19 12v4"}, {"value": "Compact", "label": "Compact \u2014 tightly arranged branches", "path": "M3 10h5v4H3z M16 3h5v4h-5z M16 10h5v4h-5z M16 17h5v4h-5z M8 12h8 M12 5v14 M12 5h4 M12 19h4"}]
@@ -1125,10 +1162,17 @@ FocusScope {
                                     color: window.muted; font.pixelSize: 11
                                 }
                                 Caption { text: "CONNECTIONS" }
-                                ComboBox {
+                                Inset.ComboBox {
                                     id: branchStylePicker
                                     objectName: "branchStylePicker"
                                     Layout.fillWidth: true
+                                    leftPadding: 26
+                                    Image {
+                                        x: 11; anchors.verticalCenter: parent.verticalCenter
+                                        sourceSize: Qt.size(18,18)
+                                        readonly property string line: branchStylePicker.currentText === "Angular" ? "M2 18h10V6h10" : "M2 18h5c8 0 2-12 10-12h5"
+                                        source: "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="' + line + '" stroke="' + Inset.Style.focus + '" stroke-width="2" fill="none" stroke-linecap="round"/></svg>')
+                                    }
                                     model: controller.branchStyles
                                     currentIndex: controller.branchStyles.indexOf(controller.branchStyle)
                                     Accessible.name: "Branch style"
@@ -1162,13 +1206,14 @@ FocusScope {
                                 }
                             }
                             ColumnLayout {
+                                enabled: !controller.viewOnly
                                 visible: inspectorTabs.currentIndex === 2; Layout.fillWidth: true; spacing: 12
                                 Label { text: "Choose a theme"; color: window.ink; font.pixelSize: 17; font.bold: true }
                                 Label { Layout.fillWidth: true; text: "Apply colors and node styles, or include the suggested layout and connections where a theme has them."; wrapMode: Text.Wrap; color: window.muted; font.pixelSize: 12 }
-                                CheckBox { objectName: "useThemeLayouts"; text: "Use suggested layout"; checked: window.useThemeLayouts
+                                Inset.CheckBox { objectName: "useThemeLayouts"; text: "Use suggested layout"; checked: window.useThemeLayouts
                                     onClicked: window.useThemeLayouts = checked
                                     ToolTip.visible: hovered; ToolTip.text: "Some themes, including every Space theme, suggest a layout and connection style. Applies with the theme as one undoable change." }
-                                ComboBox {
+                                Inset.ComboBox {
                                     id: themeCollection
                                     objectName: "themeCollectionPicker"
                                     Layout.fillWidth: true
@@ -1206,7 +1251,8 @@ FocusScope {
                                     }
                                     Label {
                                         Layout.fillWidth: true; color: window.muted; font.pixelSize: 11; wrapMode: Text.WordWrap
-                                        text: nodeInspector.count === 0 ? "Select a node on the canvas to edit its details and appearance."
+                                        text: controller.viewOnly ? "View only"
+                                            : nodeInspector.count === 0 ? "Select a node on the canvas to edit its details and appearance."
                                             : nodeInspector.count > 1 ? "Appearance changes apply to every selected node. Select one node to edit notes, links and type."
                                             : (controller.selectedKind === "date" ? "Date node" : controller.selectedTask ? "Task" : "Text node")
                                               + (controller.selectedFolded ? " · folded" : "")
@@ -1217,6 +1263,7 @@ FocusScope {
                                     objectName: "nodeContentSection"
                                     visible: nodeInspector.single; Layout.fillWidth: true; spacing: 12
                                     Rectangle {
+                                        visible: !controller.viewOnly
                                         Layout.fillWidth: true; implicitHeight: typeGroup.height
                                         color: (ShellTheme.colors["#122029"] || "#122029"); radius: 8; border.color: (ShellTheme.colors["#2a3943"] || "#2a3943")
                                         Column {
@@ -1246,7 +1293,7 @@ FocusScope {
                                                 ColumnLayout {
                                                     id: typeOptions; x: 12; y: 12; width: parent.width-24; spacing: 8
                                                     Caption { visible: controller.selectedTask; text: "TASK" }
-                                                    CheckBox {
+                                                    Inset.CheckBox {
                                                         objectName: "taskCompleted"; visible: controller.selectedTask && controller.selectedTaskChildren===0
                                                         text: "Completed"; checked: controller.selectedChecked
                                                         onClicked: { if(window.commitEditor("")) controller.toggleChecked() }
@@ -1265,12 +1312,12 @@ FocusScope {
                                         }
                                     }
                                     Caption { text: "NOTES" }
-                                    TextArea { id: notes; objectName: "notesEditor"; enabled: controller.selection.length === 1; Layout.fillWidth: true; Layout.preferredHeight: 150; wrapMode: TextEdit.Wrap; property int loadedId: -1
+                                    TextArea { id: notes; objectName: "notesEditor"; readOnly: controller.viewOnly; enabled: controller.selection.length === 1; Layout.fillWidth: true; Layout.preferredHeight: 150; wrapMode: TextEdit.Wrap; property int loadedId: -1
                                         property string loadedNotes: ""
                                         // Notes save themselves: on focus loss, and for the previous node
                                         // before a selection change replaces the editor text.
                                         function commitNotes() {
-                                            if (loadedId > 0 && text !== loadedNotes) controller.setNodeNotes(loadedId, text)
+                                            if (!controller.viewOnly && loadedId > 0 && text !== loadedNotes) controller.setNodeNotes(loadedId, text)
                                         }
                                         function syncNotes() {
                                             if (loadedId === controller.selectedId && loadedNotes === controller.selectedNotes) return
@@ -1279,7 +1326,7 @@ FocusScope {
                                             loadedId = controller.selectedId
                                             loadedNotes = controller.selectedNotes
                                             text = loadedNotes
-                                            if (dirty) controller.setNodeNotes(pendingId, pendingText)
+                                            if (dirty && !controller.viewOnly) controller.setNodeNotes(pendingId, pendingText)
                                         }
                                         onActiveFocusChanged: if (!activeFocus) commitNotes()
                                         Component.onCompleted: syncNotes()
@@ -1290,11 +1337,11 @@ FocusScope {
                                             border.color: notes.activeFocus ? window.accent : (ShellTheme.colors["#32434d"] || "#32434d")
                                         }
                                     }
-                                    Label { text: "Notes save automatically."; color: window.muted; font.pixelSize: 11; Layout.topMargin: -6 }
+                                    Label { visible: !controller.viewOnly; text: "Notes save automatically."; color: window.muted; font.pixelSize: 11; Layout.topMargin: -6 }
                                     ResourcePanel { id: resourcePanel; Layout.fillWidth: true; controller: window.controller; commitEditor: window.commitEditor }
                                     ColumnLayout {
                                         objectName: "imagePlacementSection"
-                                        visible: controller.selection.length === 1 && controller.selectedHasImage
+                                        visible: !controller.viewOnly && controller.selection.length === 1 && controller.selectedHasImage
                                         Layout.fillWidth: true; spacing: 8
                                         Caption { text: "IMAGE PLACEMENT" }
                                         MapOptionBar {
@@ -1309,30 +1356,30 @@ FocusScope {
                                             onChosen: function(value) { if(window.commitEditor("")) controller.setImagePlacement(controller.selectedId,value) }
                                         }
                                     }
-                                    MeetingPanel { Layout.fillWidth: true; controller: window.controller }
+                                    MeetingPanel { enabled: !controller.viewOnly; Layout.fillWidth: true; controller: window.controller }
                                 }
-                                Rule { visible: nodeInspector.count > 0 }
+                                Rule { visible: !controller.viewOnly && nodeInspector.count > 0 }
                                 // Appearance: works on any selection, collapsible to keep content in view.
-                                Button {
+                                Inset.Button {
                                     id: appearanceToggle; objectName: "nodeAppearanceToggle"
-                                    visible: nodeInspector.count > 0
+                                    visible: !controller.viewOnly && nodeInspector.count > 0
                                     property bool expanded: true
                                     Layout.fillWidth: true; flat: true; leftPadding: 0
                                     text: (expanded ? "▾  " : "▸  ") + "APPEARANCE"
                                     font.pixelSize: 10; font.letterSpacing: 1.3; font.bold: true
                                     contentItem: Label { text: appearanceToggle.text; font: appearanceToggle.font; color: window.muted }
-                                    background: Item {}
+                                    compact: true
                                     Accessible.name: (expanded ? "Collapse" : "Expand") + " appearance settings"
                                     onClicked: expanded = !expanded
                                 }
                                 NodeStylePanel {
-                                    visible: nodeInspector.count > 0 && appearanceToggle.expanded
+                                    visible: !controller.viewOnly && nodeInspector.count > 0 && appearanceToggle.expanded
                                     calendarNode: controller.selectedKind === "date"; Layout.fillWidth: true; controller: window.controller; commitEditor: window.commitEditor
                                 }
-                                Rule { visible: nodeInspector.count > 0 }
+                                Rule { visible: !controller.viewOnly && nodeInspector.count > 0 }
                                 // Actions
                                 RowLayout {
-                                    visible: nodeInspector.count > 0; Layout.fillWidth: true; spacing: 6
+                                    visible: !controller.viewOnly && nodeInspector.count > 0; Layout.fillWidth: true; spacing: 6
                                     SmallButton {
                                         visible: nodeInspector.single && controller.selectedKind !== "date"; text: "Edit title"; Layout.fillWidth: true
                                         ToolTip.visible: hovered; ToolTip.text: "Edit the title on the canvas (F2)"
@@ -1344,15 +1391,11 @@ FocusScope {
                                         onClicked: { if (!window.commitEditor("")) return; controller.toggleFold() }
                                     }
                                 }
-                                Button {
-                                    id: deleteBranchButton; objectName: "deleteBranchButton"
-                                    visible: nodeInspector.count > 0; Layout.fillWidth: true; implicitHeight: 32; font.pixelSize: 12; focusPolicy: Qt.NoFocus
+                                Inset.Button {
+                                    objectName: "deleteBranchButton"
+                                    visible: !controller.viewOnly && nodeInspector.count > 0; Layout.fillWidth: true; implicitHeight: 32; font.pixelSize: 12; focusPolicy: Qt.NoFocus
                                     text: nodeInspector.count > 1 ? "Delete " + nodeInspector.count + " branches" : "Delete branch"
-                                    contentItem: Label { text: deleteBranchButton.text; font: deleteBranchButton.font; color: window.danger; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-                                    background: Rectangle {
-                                        radius: 6; color: deleteBranchButton.hovered ? (ShellTheme.colors["#563832"] || "#563832") : "transparent"
-                                        border.color: window.danger; opacity: 0.85
-                                    }
+                                    compact: true; destructive: true; flat: true
                                     ToolTip.visible: hovered; ToolTip.text: "Removes the node and everything under it (Delete). Undo brings it back."
                                     onClicked: { if (!window.commitEditor("")) return; controller.removeSelected(); canvas.forceActiveFocus() }
                                 }

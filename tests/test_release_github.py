@@ -71,6 +71,44 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(release.ReleaseError, 'Multiple'):
             release.collect('0.1.4', ['omarchy'], self.dirs)
 
+    def share_packages(self):
+        (self.dirs['omarchy'] / 'mindarchy-0.1.4-1-aarch64.pkg.tar.zst').write_bytes(b'app')
+        folder = self.root / 'share-server'
+        folder.mkdir()
+        for arch in ('amd64', 'arm64'):
+            archive = folder / f'mindarchy-share-linux-{arch}.tar.gz'
+            archive.write_bytes(arch.encode())
+            (folder / (archive.name + '.sha256')).write_text(f'{release.sha256(archive)}  {archive.name}\n')
+        return folder
+
+    def test_share_archives_are_optional_and_checksums_are_included(self):
+        folder = self.share_packages()
+        (folder / 'server.env').write_text('private')
+        (folder / 'backup.tar.gz').write_bytes(b'private')
+        self.assertEqual(len(release.collect('0.1.4', ['omarchy'], self.dirs)), 1)
+        assets = release.collect('0.1.4', ['omarchy'], self.dirs, folder)
+        self.assertEqual(len(assets), 5)
+        self.assertEqual({a['path'].name for a in assets if a['platform'] == 'share-server'},
+                         {f'mindarchy-share-linux-{arch}.tar.gz{suffix}'
+                          for arch in ('amd64', 'arm64') for suffix in ('', '.sha256')})
+        notes = release.release_notes('0.1.4', 'kangu/mindarchy', assets)
+        self.assertIn('v0.1.4/backend/selfhost/README.md', notes)
+        self.assertIn('/download/v0.1.4/mindarchy-share-linux-arm64.tar.gz', notes)
+        self.assertNotIn('server.env', notes)
+
+    def test_share_corrupt_archive_rejected(self):
+        folder = self.share_packages()
+        (folder / 'mindarchy-share-linux-amd64.tar.gz').write_bytes(b'changed')
+        with self.assertRaisesRegex(release.ReleaseError, 'Checksum'):
+            release.collect('0.1.4', ['omarchy'], self.dirs, folder)
+
+    def test_share_wrong_checksum_filename_rejected(self):
+        folder = self.share_packages()
+        checksum = folder / 'mindarchy-share-linux-arm64.tar.gz.sha256'
+        checksum.write_text(checksum.read_text().replace('arm64', 'amd64'))
+        with self.assertRaisesRegex(release.ReleaseError, 'checksum'):
+            release.collect('0.1.4', ['omarchy'], self.dirs, folder)
+
     def run_publish(self, existing=None, fail_upload=False, corrupt_download=False, resume=False, remote_names=None, make_public=True):
         asset = self.root / 'example.pkg'
         asset.write_bytes(b'installer')

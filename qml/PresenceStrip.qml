@@ -6,6 +6,8 @@ Row {
     id: strip
     objectName: "presenceStrip"
     property var participants: []
+    readonly property int limit: 4
+    readonly property int remaining: Math.max(0, participants.length - limit)
     spacing: 4
 
     function idFor(entry) {
@@ -14,14 +16,15 @@ Row {
 
     function nameFor(entry) {
         const id = idFor(entry)
-        return typeof entry === "string" ? entry : ((entry && entry.name) || id || "Participant")
+        const name = (entry && entry.name) || id
+        return !name || (name === id && /^acct_/.test(id)) ? "Collaborator" : name
     }
 
     function labelFor(entry) {
         const name = nameFor(entry).trim()
         const words = name.split(/\s+/).filter(Boolean)
         if (words.length > 1) return (words[0][0] + words[words.length - 1][0]).toUpperCase()
-        return (words[0] || "?").slice(0, 2).toUpperCase()
+        return (words[0] || "?").charAt(0).toUpperCase()
     }
 
     function colorFor(entry) {
@@ -33,14 +36,8 @@ Row {
         return palette[hash % palette.length]
     }
 
-    function tooltipFor(entry) {
-        const name = nameFor(entry)
-        const id = idFor(entry)
-        return id && id !== name ? name + "\n" + id : name
-    }
-
     Repeater {
-        model: strip.participants
+        model: strip.participants.slice(0, strip.limit)
         delegate: Rectangle {
             width: 26; height: 26; radius: 13
             color: strip.colorFor(modelData)
@@ -50,8 +47,28 @@ Row {
             Accessible.role: Accessible.StaticText
             Accessible.name: strip.nameFor(modelData) + " is here"
             ToolTip.visible: ma.containsMouse
-            ToolTip.text: strip.tooltipFor(modelData)
+            ToolTip.text: strip.nameFor(modelData) + " is here"
             MouseArea { id: ma; anchors.fill: parent; hoverEnabled: true }
         }
+    }
+    Rectangle {
+        visible: strip.remaining > 0
+        width: Math.max(26, count.implicitWidth + 12)
+        height: 26
+        radius: 13
+        color: ShellTheme.colors["#172129"] || "#172129"
+        Text {
+            id: count
+            anchors.centerIn: parent
+            text: "+" + strip.remaining
+            color: ShellTheme.colors["#e0e9ee"] || "#e0e9ee"
+            font.weight: Font.DemiBold
+            font.pixelSize: 12
+        }
+        Accessible.role: Accessible.StaticText
+        Accessible.name: strip.remaining + " more here"
+        HoverHandler { id: moreHover }
+        ToolTip.visible: moreHover.hovered
+        ToolTip.text: strip.participants.slice(strip.limit).map(person => strip.nameFor(person)).join("\n")
     }
 }

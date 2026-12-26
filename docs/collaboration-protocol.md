@@ -30,7 +30,7 @@ The authenticated account, authorization decision and map head are server-side
 state and are not decoded from `Submit`.
 
 An accepted update is not considered committed until its immutable batch is
-reachable from the map head in CouchDB. A receipt contains the device ID,
+reachable from the map head in the configured SQLite or CouchDB store. A receipt contains the device ID,
 counter, hash and committed sequence. Retrying the same device/counter/hash is
 idempotent; reusing a counter with different bytes is a `counter_reuse` error.
 
@@ -81,22 +81,32 @@ Signed-in desktop clients also open `/v1/events` with the authenticated
 subscription and re-checks the account on each keepalive. Connections reconnect
 with exponential backoff; there is no periodic shared-map polling.
 
-When an owner invites an account that currently has an account-events socket,
-the server sends that account a `map_invitation` event containing the map ID,
-name, owner account, role and invitation token. The invitation remains
-account-bound and must still be accepted by the authenticated recipient. The
-desktop keeps the token in memory and accepts it when the recipient opens the
-notification; the recipient does not need to copy or type a link code. The
-acceptance response opens the map on that device. Other devices for the account
-receive `shared_map` after acceptance and can open the newly accessible map
-directly. The device that accepted the invitation is excluded from this second
-event to avoid a duplicate notification.
+The server registers the account socket before reading its pending invitations.
+The first frame is `ready` with an array of active `invitationIds`. A
+`map_invitation` frame follows for each pending invitation. Owners can invite
+offline recipients. Each sign-in or reconnect repeats this delivery until the
+invitation is accepted, replaced or expires seven days after issue. If the
+inbox cannot be read, the server closes the socket for retry.
 
-Account events are delivered to active WebSocket connections and are not a
-durable inbox. If the recipient is offline when an invitation is sent, the
-existing invitation-code flow remains available. The desktop also loads the
-account's accessible map list when signing in or when the user explicitly
-refreshes the Share dialog.
+Each event carries `mapId`, `name`, `owner`, `ownerName`, `role`, `invitationId`,
+`expiresAt` (Unix seconds) and `token`. Live delivery uses the original code.
+On reconnect the token is an account-bound reference of the form
+`inbox.<mapId>.<invitationId>`. The original code is never saved in plaintext.
+The desktop deduplicates by invitation ID, shares pending invitations across
+windows and stores only fingerprints of dismissed IDs alongside its existing
+read state. **Mark all read** clears the badge and leaves the invitations in
+**Shared maps**.
+
+Only **Accept** submits `POST /v1/invites/{token}/accept`. The current map head
+must still offer that invitation to the authenticated account. Granting the
+role and removing the offer happen in a single revision. Other devices for
+that account receive `shared_map` after acceptance. The accepting device opens
+the map directly. A pending invitation alone grants no access to map contents.
+
+The owner can still copy a code for private delivery. A code issued before
+inbox support can be used manually until it expires. The desktop also supports
+older servers that omit `automaticDelivery` from the invite response and
+`invitationIds` from the handshake.
 
 ### Account directory, invite validation and members
 
@@ -106,12 +116,13 @@ whenever an account signs in or makes an authenticated request.
 
 - `POST /v1/maps/{mapId}/invites` with a user name that has never signed in to
   the server answers `404 {"error":"unknown_account"}` instead of issuing a
-  token nobody could accept. Raw `acct_…` IDs are still accepted.
+  token nobody could accept. Raw `acct_…` IDs are still accepted. A successful
+  response includes `token` and `automaticDelivery: true`. A second invitation
+  replaces the pending offer. Existing members return `409 already_member`.
 - `GET /v1/maps/{mapId}/members` (any member) returns
   `[{accountId, name, role, pending?}]`, sorted with the owner first, then
   editors, then viewers, then pending invitations. Pending entries come from
-  the server's in-memory invitation table and disappear after a restart. The
-  invitation token itself stays valid.
+  the map head and survive a server restart.
 - `GET /v1/me` and the session login response include `name`. Map listings
   carry `OwnerName`, and `map_invitation`/`shared_map` events carry
   `ownerName`. The desktop shows these names instead of account hashes.
@@ -119,8 +130,21 @@ whenever an account signs in or makes an authenticated request.
 Opening a shared map, or accepting an invitation, from a window that holds
 local work never replaces that document. The coordinator joins in place only
 when the window has an untouched, unsaved blank map. Otherwise it emits
-`sharedMapWindowRequested`. On macOS that opens a new Welcome-hosted window;
-elsewhere it starts a new process with `--open-shared-map <id>`.
+`sharedMapWindowRequested`. The desktop host uses a Welcome window and waits
+for authentication and a valid map before showing the document.
+
+### Desktop sharing integration test
+
+Build the `ui_test` target, then run the following from the repository root.
+The test uses the real Qt sheet and HTTP and WebSocket handlers with in-memory
+storage, temporary preferences and synthetic accounts. It covers live
+acceptance, a returning recipient with a remembered login, reconnects,
+view-only access and two-way editing.
+
+```sh
+cmake --build build --target ui_test
+(cd backend && MINDARCHY_UI_TEST="$PWD/../build/ui_test" go test -count=1 -run '^TestDesktopSharing$' ./integration)
+```
 
 ## Two-peer network milestone
 

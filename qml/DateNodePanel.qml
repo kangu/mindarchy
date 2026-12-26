@@ -1,4 +1,5 @@
 import QtQuick
+import "inset" as Inset
 import Mindarchy 1.0
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -14,32 +15,27 @@ ColumnLayout {
     readonly property int anchorYear: anchorParts.length >= 2 ? parseInt(anchorParts[0]) : 2026
     readonly property int anchorMonth: anchorParts.length >= 2 ? parseInt(anchorParts[1]) : 1
     spacing: 8
-    component Action: Button {
+    component Action: Inset.Button {
         required property string iconName
-        implicitWidth: 28; implicitHeight: 32; padding: 6
-        hoverEnabled: true
+        property bool showLabel: false
+        compact: true; flat: true
+        implicitWidth: showLabel ? implicitContentWidth + 18 : 28
+        horizontalPadding: showLabel ? 8 : 4
         Accessible.name: text
         ToolTip.visible: hovered || activeFocus
         ToolTip.text: text
-        background: Rectangle {
-            radius: 6
-            color: parent.down ? (ShellTheme.colors["#35505a"] || "#35505a") : parent.checked ? (ShellTheme.colors["#29463f"] || "#29463f") : parent.hovered ? (ShellTheme.colors["#2a3d48"] || "#2a3d48") : "transparent"
-            border.width: parent.checked || parent.activeFocus ? 1 : 0
-            border.color: (ShellTheme.colors["#70d8c4"] || "#70d8c4")
-        }
-        icon.source: "icons/" + iconName + ".svg"
-        icon.color: (ShellTheme.colors["#e0e9ee"] || "#e0e9ee")
-        display: AbstractButton.IconOnly
+        icon.source: "qrc:/qml/icons/" + iconName + ".svg"
+        display: showLabel ? AbstractButton.TextBesideIcon : AbstractButton.IconOnly
     }
     RowLayout {
         Layout.fillWidth: true; spacing: 4
         Label { text: "DATE"; Layout.fillWidth: true; color: (ShellTheme.colors["#81939f"] || "#81939f"); font.pixelSize: 10; font.letterSpacing: 1.3; font.bold: true }
         Action {
-            objectName: "dateNodeWeek"; iconName: "calendar-week"; text: "Week"; checked: panel.settings.view==="week"
+            showLabel: true; objectName: "dateNodeWeek"; iconName: "calendar-week"; text: "Week"; checked: panel.settings.view==="week"
             onClicked: { if(panel.commitEditor("")) controller.configureDateNode(controller.selectedId,"week",panel.settings.anchor) }
         }
         Action {
-            objectName: "dateNodeMonth"; iconName: "calendar-days"; text: "Month"; checked: panel.settings.view==="month"
+            showLabel: true; objectName: "dateNodeMonth"; iconName: "calendar-days"; text: "Month"; checked: panel.settings.view==="month"
             onClicked: { if(panel.commitEditor("")) controller.configureDateNode(controller.selectedId,"month",panel.settings.anchor) }
         }
     }
@@ -60,14 +56,14 @@ ColumnLayout {
     RowLayout {
         visible: panel.monthMode
         Layout.fillWidth: true; spacing: 2
-        ToolButton {
+        Inset.ToolButton {
             objectName: "dateMonthPrev"; icon.source: "qrc:/qml/icons/chevron-left.svg"
             icon.color: (ShellTheme.colors["#e0e9ee"] || "#e0e9ee"); icon.width: 16; icon.height: 16
             implicitWidth: 28; implicitHeight: 32
             Accessible.name: "Previous month"; display: AbstractButton.IconOnly
             onClicked: { if(panel.commitEditor("")) controller.shiftDateNode(controller.selectedId,-1) }
         }
-        Button {
+        Inset.Button {
             id: monthTitle
             objectName: "dateMonthTitle"; Layout.fillWidth: true
             implicitHeight: 32; hoverEnabled: true
@@ -75,15 +71,9 @@ ColumnLayout {
             Accessible.name: "Choose month"
             Accessible.description: "Open the month picker"
             onClicked: monthPicker.open()
-            background: Rectangle {
-                radius: 6
-                color: parent.down ? (ShellTheme.colors["#35505a"] || "#35505a") : parent.hovered || parent.activeFocus ? (ShellTheme.colors["#2a3d48"] || "#2a3d48") : "transparent"
-                border.width: parent.activeFocus ? 1 : 0
-                border.color: (ShellTheme.colors["#70d8c4"] || "#70d8c4")
-            }
-            contentItem: Label { text: monthTitle.text; color: (ShellTheme.colors["#e0e9ee"] || "#e0e9ee"); font.pixelSize: 14; font.bold: true; horizontalAlignment: Text.AlignHCenter }
+            compact: true; flat: true; font.bold: true; horizontalPadding: 3
         }
-        ToolButton {
+        Inset.ToolButton {
             objectName: "dateMonthNext"; icon.source: "qrc:/qml/icons/chevron-right.svg"
             icon.color: (ShellTheme.colors["#e0e9ee"] || "#e0e9ee"); icon.width: 16; icon.height: 16
             implicitWidth: 28; implicitHeight: 32
@@ -95,7 +85,7 @@ ColumnLayout {
     }
     RowLayout {
         Layout.fillWidth: true; spacing: 4
-        ComboBox {
+        Inset.ComboBox {
             id: day; objectName: "dateNodeDay"; Layout.fillWidth: true; Layout.minimumWidth: 0; Layout.preferredWidth: 140
             implicitHeight: 32; font.pixelSize: 11
             model: panel.settings.days; textRole: "label"; valueRole: "date"; Accessible.name: "Calendar day"
@@ -115,17 +105,13 @@ ColumnLayout {
         y: parent ? (parent.height - height) / 2 : 0
         padding: 16
         onOpened: { pickerYear = panel.anchorYear }
-        background: Rectangle {
-            color: (ShellTheme.colors["#17232c"] || "#17232c")
-            radius: 12
-            border.color: (ShellTheme.colors["#40545f"] || "#40545f")
-        }
+        background: Inset.Surface {}
         header: Label { text: "CHOOSE MONTH"; color: (ShellTheme.colors["#94a9b7"] || "#94a9b7"); font.pixelSize: 10; font.letterSpacing: 1.3; font.bold: true; padding: 16; bottomPadding: 0 }
         contentItem: ColumnLayout {
             spacing: 10
             RowLayout {
                 Layout.fillWidth: true
-                ToolButton {
+                Inset.ToolButton {
                     objectName: "dateMonthPickerPrevYear"; icon.source: "qrc:/qml/icons/chevron-left.svg"
                     icon.color: (ShellTheme.colors["#e0e9ee"] || "#e0e9ee"); icon.width: 14; icon.height: 14
                     implicitWidth: 28; implicitHeight: 28
@@ -134,7 +120,7 @@ ColumnLayout {
                     onClicked: monthPicker.pickerYear = Math.max(1, monthPicker.pickerYear - 1)
                 }
                 Label { text: String(monthPicker.pickerYear); color: (ShellTheme.colors["#e0e9ee"] || "#e0e9ee"); font.pixelSize: 16; font.bold: true; Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter }
-                ToolButton {
+                Inset.ToolButton {
                     objectName: "dateMonthPickerNextYear"; icon.source: "qrc:/qml/icons/chevron-right.svg"
                     icon.color: (ShellTheme.colors["#e0e9ee"] || "#e0e9ee"); icon.width: 14; icon.height: 14
                     implicitWidth: 28; implicitHeight: 28
@@ -147,7 +133,7 @@ ColumnLayout {
                 columns: 3; rowSpacing: 6; columnSpacing: 6; Layout.fillWidth: true
                 Repeater {
                     model: ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
-                    Button {
+                    Inset.Button {
                         required property string modelData
                         required property int index
                         objectName: "dateMonth_" + (index + 1)
@@ -163,23 +149,16 @@ ColumnLayout {
                                 if (controller.configureDateNode(controller.selectedId, "month", iso)) monthPicker.close()
                             }
                         }
-                        background: Rectangle {
-                            radius: 6
-                            color: parent.down ? (ShellTheme.colors["#35505a"] || "#35505a")
-                                : monthPicker.pickerYear === panel.anchorYear && (index + 1) === panel.anchorMonth ? (ShellTheme.colors["#29463f"] || "#29463f")
-                                : parent.hovered || parent.activeFocus ? (ShellTheme.colors["#2a3d48"] || "#2a3d48")
-                                : (ShellTheme.colors["#22313b"] || "#22313b")
-                            border.width: parent.hovered || parent.activeFocus ? 1 : 0
-                            border.color: (ShellTheme.colors["#70d8c4"] || "#70d8c4")
-                        }
-                        contentItem: Label { text: modelData; color: (ShellTheme.colors["#e0e9ee"] || "#e0e9ee"); font.pixelSize: 12; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                        compact: true; flat: true; horizontalPadding: 4; checked: Accessible.checked
+                        Layout.preferredWidth: 0
+                        text: modelData
                     }
                 }
             }
             RowLayout {
                 Layout.fillWidth: true
                 Item { Layout.fillWidth: true }
-                Button { objectName: "dateMonthPickerCancel"; text: "Cancel"; implicitHeight: 30; onClicked: monthPicker.close() }
+                Inset.Button { objectName: "dateMonthPickerCancel"; text: "Cancel"; implicitHeight: 30; onClicked: monthPicker.close() }
             }
         }
     }

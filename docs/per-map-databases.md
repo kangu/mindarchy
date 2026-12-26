@@ -1,6 +1,6 @@
 # Per-map CouchDB storage
 
-New maps created through the Go sharing server get a dedicated database named
+In the [Full edition](../backend/selfhost/README.md), new maps get a dedicated database named
 `<owner_account_id>_<map_id>`, for example
 `acct_abc_12345678-1234-1234-1234-123456789abc`.
 
@@ -20,6 +20,8 @@ history-cleanup records. Existing batching and retention behavior is unchanged.
 - The map ID → database route and owner.
 - Candidate membership metadata used by “Shared with me.”
 - Invitation token-hash → map routing metadata, without invitation permissions.
+- Invitation candidates keyed by recipient, expiry and map ID. The catalog view
+  `mindarchy-invitations-v1` is installed on server startup.
 - Non-content provisioning intents for interrupted database setup.
 
 The catalog does not receive new maps' snapshots or editing history. Its membership
@@ -28,6 +30,14 @@ map ACL is updated, and every result is checked against the map's current head.
 A failed grant cannot expose a map; revocation takes effect even if an old candidate
 remains indexed. Listing costs one head lookup per candidate, and revoked candidates
 can accumulate; this is not a claim of constant-cost listing at arbitrary scale.
+
+An unexpired invitation candidate points to the map head containing the
+current invitation ID, recipient, role and expiry. The server checks that head
+on reconnect and again on acceptance. Accepting grants the role and removes
+the pending invitation in one revision. A stale catalog candidate cannot
+grant access or bring back a consumed invitation. Lookups exclude expired
+candidates, and later map writes prune them. Older maps stored directly in
+the catalog use the same view over their own heads.
 
 ## Access and provisioning
 
@@ -60,7 +70,7 @@ per-map route. No automatic migration, deletion or copying of user data occurs.
 Stop the old Go server, then run:
 
 ```sh
-cd qt-prototype/backend
+cd backend
 ./build.sh
 ./run.sh
 ```

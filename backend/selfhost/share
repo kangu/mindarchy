@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+# Launcher for the standalone archive. It never needs a checkout or Go.
+set -euo pipefail
+umask 077
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
+
+fail() { printf '%s\n' "$*" >&2; exit 1; }
+usage() {
+    cat <<'HELP'
+./share setup lite|full       Initialize SQLite or start and initialize CouchDB
+./share init                  Initialize storage using an existing server.env
+./share add-user NAME         Create a sharing account
+./share passwd NAME           Set a new password
+./share serve                 Run in the foreground
+./share maintenance -map ID   Inspect history (see maintenance -help)
+./share db start|stop|status  Manage the bundled CouchDB container
+HELP
+}
+
+secret() { od -An -N32 -tx1 /dev/urandom | tr -d ' \n'; }
+
+write_settings() {
+    local variant=$1 tmp cleanup
+    tmp=$(mktemp ./server.env.XXXXXXXX)
+    # Capture the filename now. A failing command can unwind local variables
+    # before Bash runs its EXIT trap.
+    printf -v cleanup 'rm -f -- %q' "$tmp"
+    trap "$cleanup" EXIT
+    {
+        printf 'MINDARCHY_LISTEN_ADDR=127.0.0.1:8080\nMINDARCHY_SECURE_COOKIES=false\n'
+        if [[ "$variant" == lite ]]; then
+            printf 'MINDARCHY_STORAGE=sqlite\nMINDARCHY_SQLITE_PATH=data/mindarchy.sqlite3\n'
+        else
+            local password cookie project
+            password=$(secret)
+            cookie=$(secret)
+            project=$(secret)
+            [[ ${#password} == 64 && ${#cookie} == 64 && ${#project} == 64 ]] || fail 'Could not generate CouchDB settings.'
+            # Keep a second installation from replacing the first one's container.
+            printf 'MINDARCHY_COMPOSE_PROJECT=mindarchy-share-%s\n' "${project:0:16}"
+            printf 'MINDARCHY_STORAGE=couchdb\nMINDARCHY_COUCHDB_URL=http://127.0.0.1:15984\n'
+            printf 'MINDARCHY_COUCHDB_DATABASE=mindarchy-content\nMINDARCHY_COUCHDB_USER=mindarchy_service\n'
+            printf 'MINDARCHY_COUCHDB_PASSWORD=%s\nMINDARCHY_COUCHDB_SECRET=%s\n' "$password" "$cookie"
+        fi
+    } > "$tmp"
+    # Publish only a complete file and never replace an existing configuration.
+    ln -- "$tmp" server.env || fail 'Could not save server.env. Check directory access and retry setup.'
+    rm -f -- "$tmp"
+    trap - EXIT
+}
+
+load_settings() {
+    [[ -f server.env ]] || fail 'Run ./share setup lite or ./share setup full first.'
+    unset MINDARCHY_STORAGE
+    # Plain KEY=value lines. Never execute the contents of a settings file.
+    local line
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        [[ -z "$line" || "$line" == '#'* ]] && continue
+        [[ "$line" =~ ^MINDARCHY_[A-Z0-9_]+= ]] || fail 'Invalid server.env line. Use MINDARCHY_KEY=value.'
+        export "$line"
+    done < server.env
+    [[ "${MINDARCHY_STORAGE:-}" == sqlite || "${MINDARCHY_STORAGE:-}" == couchdb ]] ||
+        fail 'Set MINDARCHY_STORAGE to sqlite or couchdb in server.env.'
+}
+
+database() {
+    [[ "$MINDARCHY_STORAGE" == couchdb && -n "${MINDARCHY_COUCHDB_SECRET:-}" && "${MINDARCHY_COUCHDB_URL:-}" == http://127.0.0.1:15984 ]] ||
+        fail 'This command is only for the bundled CouchDB. For external CouchDB use ./share init.'
+    docker compose version >/dev/null 2>&1 || fail 'Full setup requires Docker with Compose v2 or newer.'
+    local compose=(docker compose --env-file server.env -f compose.yaml)
+    case "$1" in
+        start)
+            mkdir -p data/couchdb
+            "${compose[@]}" up -d --wait --wait-timeout 90
+            ;;
+        stop) "${compose[@]}" stop ;;
+        status) "${compose[@]}" ps ;;
+        *) fail 'Use ./share db start, stop or status.' ;;
+    esac
+}
+
+case "${1:-}" in
+    help|-h|--help|'') usage ;;
+    setup)
+        [[ $# == 2 && ( "$2" == lite || "$2" == full ) ]] || fail 'Use ./share setup lite or ./share setup full.'
+        if [[ ! -e server.env ]]; then
+            [[ ! -e data/mindarchy.sqlite3 && ! -e data/couchdb ]] ||
+                fail 'Found existing data without settings. Restore server.env from the same backup before starting.'
+            write_settings "$2"
+        fi
+        load_settings
+        [[ ( "$2" == lite && "$MINDARCHY_STORAGE" == sqlite ) || ( "$2" == full && "$MINDARCHY_STORAGE" == couchdb ) ]] ||
+            fail 'server.env already selects another backend. Use a separate directory for a new server.'
+        if [[ "$2" == full ]]; then database start; fi
+        ./mindarchy-server init
+        printf 'Next, run ./share add-user NAME for each person, then ./share serve.\n'
+        ;;
+    db)
+        [[ $# == 2 ]] || fail 'Use ./share db start, stop or status.'
+        load_settings
+        database "$2"
+        ;;
+    init|serve|add-user|passwd|maintenance)
+        load_settings
+        if [[ "$1" != init && "$MINDARCHY_STORAGE" == sqlite && ! -f "${MINDARCHY_SQLITE_PATH:-data/mindarchy.sqlite3}" ]]; then
+            fail 'SQLite database missing. Restore your backup or run ./share setup lite for a new installation.'
+        fi
+        exec ./mindarchy-server "$@"
+        ;;
+    *) usage >&2; exit 2 ;;
+esac

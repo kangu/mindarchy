@@ -4,7 +4,7 @@
 #include <QQuickImageProvider>
 #include <QPainter>
 
-// Qt loads these on its image worker; six file-backed snapshots never block QML.
+// Qt loads these on its image worker; menus and welcome cards share the same renderer.
 class RecentPreviewProvider : public QQuickImageProvider {
 public:
     RecentPreviewProvider() : QQuickImageProvider(Image,ForceAsynchronousImageLoading) {}
@@ -14,7 +14,8 @@ public:
         QImage result;
         if(map.open(path)) {
             const auto bounds=requested.isValid()?requested.boundedTo(QSize(1000,700)).expandedTo(QSize(32,32)):QSize(900,550);
-            const auto snapshot=renderMapPreview(map,bounds);
+            const bool menu = id.endsWith("/menu");
+            const auto snapshot=renderMapPreview(map,bounds,menu ? bounds.width() * 0.8 / 52 : 0);
             result=QImage(bounds,QImage::Format_ARGB32_Premultiplied); result.fill(map.canvasColor());
             QPainter painter(&result); painter.drawImage(QPoint((bounds.width()-snapshot.width())/2,(bounds.height()-snapshot.height())/2),snapshot);
         }

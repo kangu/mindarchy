@@ -7,8 +7,8 @@ import (
 	"errors"
 	"fmt"
 
-	"mindarchy/backend/internal/couch"
 	"mindarchy/backend/internal/protocol"
+	"mindarchy/backend/internal/storage"
 )
 
 func receiptID(mapID protocol.MapID, account protocol.AccountID, device protocol.DeviceID, counter uint64) string {
@@ -16,7 +16,7 @@ func receiptID(mapID protocol.MapID, account protocol.AccountID, device protocol
 	digest := sha256.Sum256(key)
 	return fmt.Sprintf("map:%s:receipt:%x", mapID, digest)
 }
-func batchReceipt(b couch.Batch) protocol.Receipt {
+func batchReceipt(b storage.Batch) protocol.Receipt {
 	return protocol.Receipt{DeviceID: b.DeviceID, Counter: b.Counter, Hash: b.Hash, Seq: b.ReceiptSeq}
 }
 
@@ -34,7 +34,7 @@ func (m *Manager) indexCommittedReceipts(ctx context.Context, id protocol.MapID,
 		if err != nil {
 			return head, err
 		}
-		var batch couch.Batch
+		var batch storage.Batch
 		if err := json.Unmarshal(payload, &batch); err != nil {
 			return head, err
 		}
@@ -82,7 +82,7 @@ func (m *Manager) indexCommittedReceipts(ctx context.Context, id protocol.MapID,
 }
 func (m *Manager) lookupReceipt(ctx context.Context, account protocol.AccountID, u protocol.Submit) (protocol.Receipt, bool, error) {
 	body, err := m.store.GetImmutable(ctx, receiptID(u.MapID, account, u.DeviceID, u.Counter))
-	if errors.Is(err, couch.ErrNotFound) {
+	if errors.Is(err, storage.ErrNotFound) {
 		return protocol.Receipt{}, false, nil
 	}
 	if err != nil {

@@ -22,11 +22,17 @@ ShareSettings::ShareSettings(QObject *parent) : QObject(parent) {
 }
 
 void ShareSettings::setServerUrl(const QString &url) {
-    if (m_serverUrl == url) return;
-    m_serverUrl = url;
     QScopedPointer<QSettings> settings(AppIdentity::windowSettings());
     settings->setValue("sharing/serverUrl", url);
     settings->sync();
+    useDocumentServer(url);
+}
+
+// An existing shared map belongs to its original server. Opening it must
+// not change the default address for new maps or the next launch.
+void ShareSettings::useDocumentServer(const QString &url) {
+    if (m_serverUrl == url) return;
+    m_serverUrl = url;
     emit serverUrlChanged();
 }
 

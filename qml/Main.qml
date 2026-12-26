@@ -1,4 +1,5 @@
 import QtQuick
+import "inset" as Inset
 import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Dialogs
@@ -46,6 +47,22 @@ ApplicationWindow {
         height: visible && item ? item.implicitHeight : 0
         sourceComponent: MenuBar {
             id: windowsMenuContent
+            padding: 4
+            background: Rectangle { color: Inset.Style.shell }
+            delegate: MenuBarItem {
+                id: heading
+                implicitHeight: Inset.Style.rowHeight
+                horizontalPadding: 12
+                font.family: Inset.Style.family; font.pixelSize: 14
+                palette.buttonText: Inset.Style.ink
+                palette.highlightedText: Inset.Style.selectedInk
+                background: Rectangle {
+                    radius: Inset.Style.radius
+                    color: heading.highlighted ? Inset.Style.selected : heading.hovered ? Inset.Style.hover : "transparent"
+                    border.width: heading.visualFocus ? 1 : 0
+                    border.color: Inset.Style.focus
+                }
+            }
             readonly property bool popupOpen: window.activeWorkspace ? window.activeWorkspace.desktopMenuSet.popupOpen : false
             function closeMenus() { if (window.activeWorkspace) window.activeWorkspace.desktopMenuSet.closeMenus() }
             property var installedMenus: null
@@ -80,8 +97,8 @@ ApplicationWindow {
         id: welcome; anchors.fill: parent; z: 100; active: window.welcomeVisible
         sourceComponent: WelcomeScreen { host: window }
     }
-    Shortcut { enabled: window.welcomeVisible; sequences: [StandardKey.New]; onActivated: if (window.controller) window.controller.newDocumentRequested() }
-    Shortcut { enabled: window.welcomeVisible; sequences: [StandardKey.Open]; onActivated: welcome.item.openDocument() }
+    Shortcut { enabled: window.welcomeVisible && !window.modalInteraction; sequences: [StandardKey.New]; onActivated: if (window.controller) window.controller.newDocumentRequested() }
+    Shortcut { enabled: window.welcomeVisible && !window.modalInteraction; sequences: [StandardKey.Open]; onActivated: welcome.item.openDocument() }
     property var activeWorkspace: defaultWorkspace.item
     property var controller: activeWorkspace ? activeWorkspace.controller : (typeof engine !== "undefined" ? engine : null)
     onControllerChanged: if (activeWorkspace && activeWorkspace.controller !== controller) activeWorkspace.controller = controller

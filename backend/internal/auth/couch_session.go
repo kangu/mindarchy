@@ -3,15 +3,11 @@ package auth
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
 	"time"
-
-	"mindarchy/backend/internal/protocol"
 )
 
 type CouchSession struct {
@@ -64,6 +60,9 @@ func (s *CouchSession) Login(ctx context.Context, username, password string) (Id
 		return Identity{}, "", err
 	}
 	defer response.Body.Close()
+	if response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden {
+		return Identity{}, "", ErrInvalidCredentials
+	}
 	if response.StatusCode != http.StatusOK {
 		return Identity{}, "", fmt.Errorf("couch session status %d", response.StatusCode)
 	}
@@ -80,7 +79,7 @@ func (s *CouchSession) Login(ctx context.Context, username, password string) (Id
 	if cookie == "" {
 		return Identity{}, "", fmt.Errorf("CouchDB did not return AuthSession cookie")
 	}
-	return s.identity(reply.Name), cookie, nil
+	return NamedIdentity("couchdb", reply.resolvedName()), cookie, nil
 }
 
 func (s *CouchSession) Verify(ctx context.Context, request *http.Request) (Identity, error) {
@@ -105,14 +104,5 @@ func (s *CouchSession) Verify(ctx context.Context, request *http.Request) (Ident
 	if err := json.NewDecoder(response.Body).Decode(&reply); err != nil || !reply.OK || reply.resolvedName() == "" {
 		return Identity{}, fmt.Errorf("invalid session")
 	}
-	return s.identity(reply.resolvedName()), nil
-}
-
-func AccountIDForName(name string) protocol.AccountID {
-	digest := sha256.Sum256([]byte("couchdb\x00" + name))
-	return protocol.AccountID("acct_" + hex.EncodeToString(digest[:]))
-}
-
-func (s *CouchSession) identity(name string) Identity {
-	return Identity{Account: AccountIDForName(name), Issuer: "couchdb", Subject: name, DisplayName: name}
+	return NamedIdentity("couchdb", reply.resolvedName()), nil
 }

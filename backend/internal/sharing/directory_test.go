@@ -1,11 +1,42 @@
 package sharing
 
 import (
+	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"mindarchy/backend/internal/protocol"
 )
+
+func TestLegacyCodeWorksOnlyWithoutANewerOffer(t *testing.T) {
+	svc := NewService()
+	entry := svc.Create("owner", []byte(`{}`), "Project")
+	for _, account := range []protocol.AccountID{"first", "second"} {
+		svc.invites[codeKey(string(account))] = invitation{
+			MapID: entry.ID, Account: account, Role: "editor", Expires: time.Now().Add(time.Hour),
+		}
+	}
+	if _, err := svc.Accept("second", "first"); !errors.Is(err, ErrNotFound) {
+		t.Fatal("wrong account could claim a legacy invitation")
+	}
+	if member, err := svc.Accept("first", "first"); err != nil || member.ACL["first"] != "editor" {
+		t.Fatalf("valid legacy code: %v %v", member.ACL, err)
+	}
+	if _, err := svc.Invite("owner", entry.ID, "second", "viewer"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Accept("second", "second"); !errors.Is(err, ErrNotFound) {
+		t.Fatal("an older code overrode the new invitation")
+	}
+	pending, err := svc.PendingInvitations(context.Background(), "second")
+	if err != nil || len(pending) != 1 || pending[0].Role != "viewer" {
+		t.Fatalf("pending invitation: %v %v", pending, err)
+	}
+	if _, err := svc.Accept("second", pending[0].Token); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func namedService() *Service {
 	svc := NewService()

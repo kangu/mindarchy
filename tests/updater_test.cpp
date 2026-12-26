@@ -79,6 +79,8 @@ private slots:
             asset(QStringLiteral("mindarchy-1.2.0-1-x86_64.pkg.tar.gz"), download(QStringLiteral("mindarchy-1.2.0-1-x86_64.pkg.tar.gz"))),
             asset(QStringLiteral("mindarchy-1.2.0-2-x86_64.pkg.tar.zst"), download(QStringLiteral("mindarchy-1.2.0-2-x86_64.pkg.tar.zst"))),
             asset(QStringLiteral("mindarchy-1.2.0-1-aarch64.pkg.tar.zst"), download(QStringLiteral("mindarchy-1.2.0-1-aarch64.pkg.tar.zst"))),
+            asset(QStringLiteral("mindarchy-share-linux-arm64.tar.gz"), download(QStringLiteral("mindarchy-share-linux-arm64.tar.gz"))),
+            asset(QStringLiteral("mindarchy-share-linux-amd64.tar.gz"), download(QStringLiteral("mindarchy-share-linux-amd64.tar.gz"))),
             asset(QStringLiteral("SHA256SUMS"), download(QStringLiteral("SHA256SUMS"))),
             asset(QStringLiteral("Mindarchy-1.2.0-macos-arm64.pkg"), QStringLiteral("http://example.test/Mindarchy-1.2.0-macos-arm64.pkg")),
             asset(QStringLiteral("escape.pkg"), QStringLiteral("https://github.com/kangu/mindarchy/releases/download/v1.2.0/../Mindarchy.pkg")),
@@ -99,9 +101,9 @@ private slots:
         QVERIFY(windows);
         QCOMPARE(windows->kind, QStringLiteral("exe"));
         QVERIFY(!selectInstaller(release, QStringLiteral("windows"), QStringLiteral("arm64")));
-        const auto linux = selectInstaller(release, QStringLiteral("omarchy"), QStringLiteral("x86_64"));
-        QVERIFY(linux);
-        QCOMPARE(linux->name, QStringLiteral("mindarchy-1.2.0-2-x86_64.pkg.tar.zst"));
+        const auto linuxInstaller = selectInstaller(release, QStringLiteral("omarchy"), QStringLiteral("x86_64"));
+        QVERIFY(linuxInstaller);
+        QCOMPARE(linuxInstaller->name, QStringLiteral("mindarchy-1.2.0-2-x86_64.pkg.tar.zst"));
         QCOMPARE(selectInstaller(release, QStringLiteral("omarchy"), QStringLiteral("aarch64"))->name, QStringLiteral("mindarchy-1.2.0-1-aarch64.pkg.tar.zst"));
         QVERIFY(!newerRelease(version, release.version));
         QVERIFY(newerRelease(QStringLiteral("1.1.0"), release.version));

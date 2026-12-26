@@ -13,19 +13,15 @@ import (
 	"time"
 
 	"mindarchy/backend/internal/protocol"
+	"mindarchy/backend/internal/storage"
 )
 
 var (
-	ErrNotFound = errors.New("not_found")
-	ErrConflict = errors.New("conflict")
+	ErrNotFound = storage.ErrNotFound
+	ErrConflict = storage.ErrConflict
 )
 
-type Store interface {
-	LoadHead(context.Context, protocol.MapID) (protocol.Head, error)
-	GetImmutable(context.Context, string) ([]byte, error)
-	PutImmutable(context.Context, string, []byte) error
-	CompareAndSwapHead(context.Context, protocol.MapID, string, protocol.Head) (protocol.Head, error)
-}
+type Store = storage.Store
 
 type StoreClient struct {
 	base   string
@@ -61,11 +57,13 @@ func (s *StoreClient) Ping(ctx context.Context) error {
 type document struct {
 	Database string             `json:"database,omitempty"`
 	MapOwner protocol.AccountID `json:"mapOwner,omitempty"`
-	ID       string             `json:"_id"`
-	Rev      string             `json:"_rev,omitempty"`
-	Kind     string             `json:"kind"`
-	Payload  []byte             `json:"payload"`
-	Head     *protocol.Head     `json:"head,omitempty"`
+	// Catalog routing hints only. Access, role and invitation ID stay per map.
+	InvitationCandidates map[protocol.AccountID]int64 `json:"invitationCandidates,omitempty"`
+	ID                   string                       `json:"_id"`
+	Rev                  string                       `json:"_rev,omitempty"`
+	Kind                 string                       `json:"kind"`
+	Payload              []byte                       `json:"payload"`
+	Head                 *protocol.Head               `json:"head,omitempty"`
 }
 
 func (s *StoreClient) LoadHead(ctx context.Context, mapID protocol.MapID) (protocol.Head, error) {

@@ -1,0 +1,11 @@
+singleton Style 1.0 Style.qml
+Button 1.0 Button.qml
+CheckBox 1.0 CheckBox.qml
+ToolButton 1.0 ToolButton.qml
+TabButton 1.0 TabButton.qml
+ComboBox 1.0 ComboBox.qml
+Surface 1.0 Surface.qml
+Menu 1.0 Menu.qml
+MenuItem 1.0 MenuItem.qml
+Separator 1.0 Separator.qml
+SpinBox 1.0 SpinBox.qml

@@ -1,0 +1,18 @@
+name: ${MINDARCHY_COMPOSE_PROJECT:-mindarchy-share}
+services:
+  couchdb:
+    image: docker.io/library/couchdb:3.5.4
+    restart: unless-stopped
+    environment:
+      COUCHDB_USER: ${MINDARCHY_COUCHDB_USER:?Run ./share setup full}
+      COUCHDB_PASSWORD: ${MINDARCHY_COUCHDB_PASSWORD:?Run ./share setup full}
+      COUCHDB_SECRET: ${MINDARCHY_COUCHDB_SECRET:?Run ./share setup full}
+    ports:
+      - "127.0.0.1:15984:5984"
+    volumes:
+      - ./data/couchdb:/opt/couchdb/data
+    healthcheck:
+      test: ["CMD", "curl", "--silent", "--fail", "http://127.0.0.1:5984/_up"]
+      interval: 2s
+      timeout: 3s
+      retries: 30

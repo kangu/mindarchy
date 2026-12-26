@@ -8,8 +8,8 @@ import (
 	"errors"
 	"sync"
 
-	"mindarchy/backend/internal/couch"
 	"mindarchy/backend/internal/protocol"
+	"mindarchy/backend/internal/storage"
 )
 
 var (
@@ -19,7 +19,7 @@ var (
 )
 
 type Manager struct {
-	store       couch.Store
+	store       storage.Store
 	CheckTarget func(ctx context.Context, mapID protocol.MapID, account protocol.AccountID) error
 	mu          sync.Mutex
 	rooms       map[protocol.MapID]*roomState
@@ -30,7 +30,7 @@ type roomState struct {
 	mu   sync.Mutex
 }
 
-func NewManager(store couch.Store) *Manager {
+func NewManager(store storage.Store) *Manager {
 	return &Manager{store: store, rooms: make(map[protocol.MapID]*roomState)}
 }
 
@@ -73,7 +73,7 @@ func (m *Manager) SubmitWithStatus(ctx context.Context, account protocol.Account
 	defer state.mu.Unlock()
 
 	head, err := m.store.LoadHead(ctx, update.MapID)
-	if err == couch.ErrNotFound {
+	if err == storage.ErrNotFound {
 		head, err = m.store.CompareAndSwapHead(ctx, update.MapID, "", protocol.Head{})
 	}
 	if err != nil {
@@ -91,7 +91,7 @@ func (m *Manager) SubmitWithStatus(ctx context.Context, account protocol.Account
 	} else if found {
 		return receipt, true, nil
 	}
-	batch := couch.Batch{Parent: head.BatchID, Seq: head.Seq + 1, Account: account, DeviceID: update.DeviceID, Counter: update.Counter, Hash: update.Hash, ReceiptSeq: head.Seq + 1, Changes: update.Changes}
+	batch := storage.Batch{Parent: head.BatchID, Seq: head.Seq + 1, Account: account, DeviceID: update.DeviceID, Counter: update.Counter, Hash: update.Hash, ReceiptSeq: head.Seq + 1, Changes: update.Changes}
 	encoded, err := json.Marshal(batch)
 	if err != nil {
 		return protocol.Receipt{}, false, err

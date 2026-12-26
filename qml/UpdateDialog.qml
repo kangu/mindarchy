@@ -1,4 +1,5 @@
 import QtQuick
+import "inset" as Inset
 import QtQuick.Controls
 import QtQuick.Layouts
 import Mindarchy 1.0
@@ -26,13 +27,9 @@ Dialog {
     palette.text: notesInk
     palette.button: ShellTheme.colors["#253540"] || "#253540"
     palette.buttonText: ink
-    palette.highlight: ShellTheme.colors["#317d73"] || "#317d73"
-    palette.highlightedText: inkFor(palette.highlight)
-    background: Rectangle {
-        color: dialog.surface
-        border.color: dialog.line
-        radius: 12
-    }
+    palette.highlight: Inset.Style.accent
+    palette.highlightedText: Inset.Style.accentInk
+    background: Inset.Surface {}
     header: Label {
         text: dialog.title
         color: dialog.ink
@@ -116,13 +113,13 @@ Dialog {
         RowLayout {
             Layout.fillWidth: true
             Item { Layout.fillWidth: true }
-            Button {
+            Inset.Button {
                 objectName: "updateLaterButton"
                 visible: !dialog.updater || dialog.updater.phase !== "installing"
                 text: dialog.updater && (dialog.updater.phase === "current" || dialog.updater.phase === "error") ? qsTr("Close") : qsTr("Later")
                 onClicked: dialog.dismiss()
             }
-            Button {
+            Inset.Button {
                 objectName: "updateInstallButton"
                 highlighted: true
                 visible: dialog.updater && dialog.updater.phase === "available"

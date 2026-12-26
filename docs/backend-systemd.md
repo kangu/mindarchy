@@ -1,126 +1,115 @@
-# Run the Mindarchy backend with systemd
+# Run Mindarchy Share as a system service
 
-This guide installs the Go collaboration server as a system service on a
-systemd-based Linux host. CouchDB can remain a separate bare-metal service; the
-Mindarchy process connects to it over HTTP. The example listens on port 8080 and
-uses a dedicated, unprivileged `mindarchy` account.
+The [standalone package](../backend/selfhost/README.md) includes a systemd user
+unit and an optional managed CouchDB container. Use the instructions here if you
+prefer a system-wide service with a dedicated Linux account, root-owned code
+and either embedded SQLite or an independently managed CouchDB.
 
-## 1. Build or transfer the Linux binary
+## Install from a checkout
 
-From the repository root on the Mac, the cross-build script creates Linux x64
-binaries in `dist/linux-x64/`:
-
-```sh
-./backend/build-linux-x64.sh
-scp dist/linux-x64/mindarchy-server user@SERVER:/tmp/mindarchy-server
-```
-
-Or build directly on the Linux host by running `backend/build.sh` from a Linux
-checkout. The server is CGO-linked to the Automerge library, so install a C
-compiler on the build host. Copy only `mindarchy-server` to the production host;
-the maintenance executable is optional and is not started by this service.
-
-## 2. Install the service account and binary
-
-On the Linux server:
+From the repository root, build a native Linux binary with Go or extract the
+matching [server package](../backend/README.md#make-a-distributable-package).
+The production binary needs no C compiler or Qt.
 
 ```sh
+./backend/build.sh
 sudo useradd --system --user-group --home-dir /var/lib/mindarchy --create-home \
   --shell /usr/sbin/nologin mindarchy
 sudo install -d -o root -g root -m 0755 /opt/mindarchy/bin
-sudo install -o root -g root -m 0755 /tmp/mindarchy-server \
-  /opt/mindarchy/bin/mindarchy-server
+sudo install -d -o mindarchy -g mindarchy -m 0700 /var/lib/mindarchy
+sudo install -o root -g root -m 0755 backend/mindarchy-server /opt/mindarchy/bin/
+sudo install -o root -g root -m 0755 backend/selfhost/share /opt/mindarchy/bin/
+sudo install -o root -g root -m 0644 backend/systemd/mindarchy.service /etc/systemd/system/
 ```
 
-The executable is root-owned and read-only to the service account. The service
-does not need to write application state to disk; current collaboration state is
-persisted in CouchDB.
+With a prebuilt archive, skip the build and use its `mindarchy-server` and
+`share` files in the two binary installation commands. Use the repository's
+[system-wide unit](../backend/systemd/mindarchy.service) for this layout.
+Skip account creation if the account already exists.
 
-## 3. Configure CouchDB and the listen address
+## Configure one backend
 
-Create a root-owned environment file:
+On a fresh installation create a protected configuration file. Preserve an
+existing installation's file to keep its original catalog and login settings.
 
 ```sh
 sudo install -d -o root -g mindarchy -m 0750 /etc/mindarchy
-sudo install -o root -g mindarchy -m 0640 /dev/null /etc/mindarchy/server.env
+sudo test -e /etc/mindarchy/server.env || \
+  sudo install -o root -g mindarchy -m 0640 /dev/null /etc/mindarchy/server.env
 sudoedit /etc/mindarchy/server.env
+sudo ln -s /etc/mindarchy/server.env /opt/mindarchy/bin/server.env
 ```
 
-Use plain `KEY=value` lines (no `export` statements):
+The service reads the file directly. Its symlink lets the admin launcher use
+the same settings. Write plain literal `KEY=value` lines without quotes or
+`export`. Set `MINDARCHY_SECURE_COOKIES=true` when serving through HTTPS.
+
+For **Lite**, use an absolute path in the writable systemd state directory.
 
 ```ini
+MINDARCHY_STORAGE=sqlite
+MINDARCHY_SQLITE_PATH=/var/lib/mindarchy/mindarchy.sqlite3
+MINDARCHY_LISTEN_ADDR=127.0.0.1:8080
+MINDARCHY_SECURE_COOKIES=false
+```
+
+For **Full**, use the URL and administrator credentials for your private
+CouchDB. Use HTTPS between hosts. The service must be able to create and secure
+[map databases](per-map-databases.md) and install design documents.
+
+```ini
+MINDARCHY_STORAGE=couchdb
 MINDARCHY_COUCHDB_URL=http://127.0.0.1:5984
 MINDARCHY_COUCHDB_DATABASE=mindarchy-content
-MINDARCHY_COUCHDB_USER=service-account
-MINDARCHY_COUCHDB_PASSWORD=replace-with-a-long-secret
-MINDARCHY_LISTEN_ADDR=0.0.0.0:8080
+MINDARCHY_COUCHDB_USER=mindarchy_service
+MINDARCHY_COUCHDB_PASSWORD=replace-with-your-existing-secret
+MINDARCHY_LISTEN_ADDR=127.0.0.1:8080
+MINDARCHY_SECURE_COOKIES=false
 ```
 
-Set the database and credentials to the existing CouchDB catalog and service
-account. For per-map storage, that CouchDB account also needs privileges to
-create databases and configure database security. Keep the environment file
-readable only by root and the service group.
+## Initialize and start
 
-For a tailnet-only service, bind `MINDARCHY_LISTEN_ADDR` to the host's Tailscale
-IPv4 address and port 8080 instead of `0.0.0.0:8080`. Alternatively, bind to all
-interfaces and restrict the port with the host firewall to the Tailscale
-interface. Do not expose the plain HTTP listener directly to the public
-internet; use an HTTPS reverse proxy or Tailscale HTTPS for public access.
-
-## 4. Install and start the unit
-
-Copy the repository unit file and enable it:
+On a **new** server, initialize storage and create the first user. If you already
+have a Mindarchy catalog and accounts, skip these two commands.
 
 ```sh
-sudo install -o root -g root -m 0644 backend/systemd/mindarchy.service \
-  /etc/systemd/system/mindarchy.service
+sudo -u mindarchy /opt/mindarchy/bin/share init
+sudo -u mindarchy /opt/mindarchy/bin/share add-user alice
+```
+
+Start the service and verify both the listener and storage.
+
+```sh
 sudo systemctl daemon-reload
 sudo systemctl enable --now mindarchy.service
-```
-
-The process starts after network initialization. If CouchDB is on the same
-machine, it does not need a hard systemd dependency: if the database is not
-ready during startup, Mindarchy exits and systemd retries it after three seconds.
-
-## 5. Verify startup and connectivity
-
-```sh
 sudo systemctl status mindarchy.service
-sudo journalctl -u mindarchy.service -n 100 --no-pager
-curl --fail http://127.0.0.1:8080/healthz
-curl --fail http://127.0.0.1:8080/readyz
+sudo journalctl -u mindarchy.service -n 50 --no-pager
+curl -fsS http://127.0.0.1:8080/healthz
+curl -fsS http://127.0.0.1:8080/readyz
 ```
 
-`/healthz` confirms the process responds. `/readyz` also pings CouchDB, so it
-should return HTTP 200 only when the server can reach its configured database.
-From another machine, test the server's configured address on port 8080 and
-ensure its firewall permits that client.
+Follow the [HTTPS and client instructions](../backend/selfhost/README.md#5-give-collaborators-one-https-address)
+for remote clients, using `sudo systemctl restart mindarchy` to apply changes.
+Keep the database and plain HTTP ports private.
 
-## 6. Upgrade the backend
+## Maintenance and upgrades
 
-Build the new binary, copy it to the host, then replace the executable and
-restart the service:
+Run one active writer per installation. Stop it with `sudo systemctl stop mindarchy`
+before a cold backup or applying history maintenance. Back up
+`/etc/mindarchy/server.env` and either all of `/var/lib/mindarchy/` for Lite or
+CouchDB's users, catalog, map databases and configuration for Full.
 
-```sh
-sudo install -o root -g root -m 0755 /tmp/mindarchy-server \
-  /opt/mindarchy/bin/mindarchy-server.new
-sudo mv /opt/mindarchy/bin/mindarchy-server.new \
-  /opt/mindarchy/bin/mindarchy-server
-sudo systemctl restart mindarchy.service
-sudo systemctl status mindarchy.service
-sudo journalctl -u mindarchy.service -n 100 --no-pager
-```
+Admin commands run as the service user. For example, inspect history with
+`sudo -u mindarchy /opt/mindarchy/bin/share maintenance -map MAP_ID`.
+See [history retention](collaboration-scaling.md) before applying changes.
 
-Keep a copy of the previous executable until `/readyz` succeeds. Only one active
-Mindarchy server should write to a CouchDB catalog at a time; systemd restarts
-the same service process but does not make multi-server room routing safe.
-
-Useful operations:
+After backing up, install the new binary and retain the previous one until
+readiness and a shared map have been checked.
 
 ```sh
-sudo systemctl stop mindarchy.service
-sudo systemctl start mindarchy.service
-sudo systemctl restart mindarchy.service
-sudo systemctl disable --now mindarchy.service
-sudo journalctl -fu mindarchy.service
+sudo install -o root -g root -m 0755 backend/mindarchy-server /opt/mindarchy/bin/mindarchy-server.new
+sudo mv /opt/mindarchy/bin/mindarchy-server /opt/mindarchy/bin/mindarchy-server.previous
+sudo mv /opt/mindarchy/bin/mindarchy-server.new /opt/mindarchy/bin/mindarchy-server
+sudo systemctl start mindarchy
+curl -fsS --retry 5 --retry-connrefused http://127.0.0.1:8080/readyz
 ```

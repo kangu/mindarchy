@@ -5,15 +5,15 @@ import (
 	"fmt"
 	"sort"
 
-	"mindarchy/backend/internal/couch"
 	"mindarchy/backend/internal/protocol"
+	"mindarchy/backend/internal/storage"
 )
 
 type accountLister interface {
-	ListAccountMaps(context.Context, protocol.AccountID, string, int) ([]couch.MapSummary, string, error)
+	ListAccountMaps(context.Context, protocol.AccountID, string, int) ([]storage.MapSummary, string, error)
 }
 
-func (s *Service) ListPage(ctx context.Context, account protocol.AccountID, after string, limit int) ([]couch.MapSummary, string, error) {
+func (s *Service) ListPage(ctx context.Context, account protocol.AccountID, after string, limit int) ([]storage.MapSummary, string, error) {
 	if limit < 1 || limit > 200 {
 		return nil, "", fmt.Errorf("invalid page size")
 	}
@@ -27,10 +27,10 @@ func (s *Service) ListPage(ctx context.Context, account protocol.AccountID, afte
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	result := []couch.MapSummary{}
+	result := []storage.MapSummary{}
 	for _, entry := range s.maps {
 		if role := entry.ACL[account]; role != "" && string(entry.ID) > after {
-			result = append(result, couch.MapSummary{ID: entry.ID, Name: entry.Name, Owner: entry.Owner, ACL: map[string]string{string(account): role}})
+			result = append(result, storage.MapSummary{ID: entry.ID, Name: entry.Name, Owner: entry.Owner, ACL: map[string]string{string(account): role}})
 		}
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].ID < result[j].ID })

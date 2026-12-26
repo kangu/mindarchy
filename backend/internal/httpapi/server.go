@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"mindarchy/backend/internal/couch"
 	"net/http"
 	"sort"
 	"strconv"
@@ -20,6 +19,7 @@ import (
 	"mindarchy/backend/internal/protocol"
 	"mindarchy/backend/internal/rooms"
 	"mindarchy/backend/internal/sharing"
+	"mindarchy/backend/internal/storage"
 )
 
 const presenceDefaultTTL = 10 * time.Second
@@ -28,7 +28,8 @@ type ProductionServer struct {
 	ready             func(context.Context) error
 	verify            *auth.Verifier
 	sharing           *sharing.Service
-	session           *auth.CouchSession
+	session           auth.Sessions
+	secureCookies     bool
 	rooms             *rooms.Manager
 	presenceTTLConfig time.Duration
 	liveMu            sync.Mutex
@@ -56,6 +57,12 @@ func WithPresenceTTL(ttl time.Duration) ServerOption {
 	return func(server *ProductionServer) { server.presenceTTLConfig = ttl }
 }
 
+// WithSecureCookies supports TLS terminating at a reverse proxy without
+// trusting client-supplied forwarding headers.
+func WithSecureCookies(enabled bool) ServerOption {
+	return func(server *ProductionServer) { server.secureCookies = enabled }
+}
+
 type livePeer struct {
 	conn     *websocket.Conn
 	deviceID string
@@ -68,7 +75,7 @@ func (p *livePeer) write(ctx context.Context, value any) error {
 	return wsjson.Write(ctx, p.conn, value)
 }
 
-func NewProductionServer(ready func(context.Context) error, verify *auth.Verifier, service *sharing.Service, session *auth.CouchSession, manager *rooms.Manager, options ...ServerOption) *ProductionServer {
+func NewProductionServer(ready func(context.Context) error, verify *auth.Verifier, service *sharing.Service, session auth.Sessions, manager *rooms.Manager, options ...ServerOption) *ProductionServer {
 	server := &ProductionServer{ready: ready, verify: verify, sharing: service, session: session, rooms: manager, live: map[protocol.MapID]map[*livePeer]struct{}{}, accountEvents: map[protocol.AccountID]map[*livePeer]struct{}{}, presence: map[protocol.MapID]map[protocol.AccountID]presenceEntry{}, janitorStop: make(chan struct{}), janitorDone: make(chan struct{})}
 	for _, option := range options {
 		option(server)
@@ -251,7 +258,7 @@ func (s *ProductionServer) mapsHandler(w http.ResponseWriter, request *http.Requ
 			}
 		}
 		after := request.URL.Query().Get("after")
-		result := []couch.MapSummary{}
+		result := []storage.MapSummary{}
 		for {
 			page, next, err := s.sharing.ListPage(request.Context(), identity.Account, after, limit)
 			if err != nil {
@@ -337,22 +344,25 @@ func (s *ProductionServer) mapHandler(w http.ResponseWriter, request *http.Reque
 			http.Error(w, "invalid body", 400)
 			return
 		}
-		token, err := s.sharing.Invite(identity.Account, entry.ID, protocol.AccountID(body.Account), body.Role)
+		issued, err := s.sharing.IssueInvitation(request.Context(), identity.Account, entry.ID, protocol.AccountID(body.Account), body.Role)
 		if errors.Is(err, sharing.ErrUnknownAccount) {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown_account"})
 			return
 		}
-		if err != nil {
+		if errors.Is(err, sharing.ErrAlreadyMember) {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": "already_member"})
+			return
+		}
+		if errors.Is(err, sharing.ErrForbidden) || errors.Is(err, sharing.ErrNotFound) {
 			http.Error(w, "forbidden", 403)
 			return
 		}
-		recipient := s.sharing.ResolveAccountID(protocol.AccountID(body.Account))
-		ownerName, _ := s.sharing.AccountName(entry.Owner)
-		s.broadcastAccount(recipient, "", map[string]any{
-			"type": "map_invitation", "mapId": entry.ID, "name": entry.Name,
-			"owner": entry.Owner, "ownerName": ownerName, "role": body.Role, "token": token,
-		})
-		writeJSON(w, http.StatusCreated, map[string]string{"token": token})
+		if err != nil {
+			http.Error(w, "invitation unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		s.broadcastAccount(issued.Account, "", s.invitationEvent(issued))
+		writeJSON(w, http.StatusCreated, map[string]any{"token": issued.Token, "automaticDelivery": true})
 		return
 	}
 	http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -515,11 +525,23 @@ func (s *ProductionServer) acceptInvite(w http.ResponseWriter, request *http.Req
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	token := strings.TrimPrefix(strings.Trim(request.URL.Path, "/"), "v1/invites/")
-	token = strings.TrimSuffix(token, "/accept")
-	entry, err := s.sharing.Accept(identity.Account, token)
-	if err != nil {
+	if request.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	token, valid := strings.CutSuffix(strings.TrimPrefix(request.URL.Path, "/v1/invites/"), "/accept")
+	if !valid || token == "" || strings.Contains(token, "/") {
 		http.NotFound(w, request)
+		return
+	}
+	entry, err := s.sharing.AcceptInvitation(request.Context(), identity.Account, token)
+	if errors.Is(err, sharing.ErrNotFound) {
+		http.NotFound(w, request)
+		return
+	}
+	if err != nil {
+		http.Error(w, "invitation unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	role := entry.ACL[identity.Account]
@@ -528,6 +550,15 @@ func (s *ProductionServer) acceptInvite(w http.ResponseWriter, request *http.Req
 		"type": "shared_map", "mapId": entry.ID, "name": entry.Name, "owner": entry.Owner, "ownerName": ownerName, "role": role,
 	})
 	writeJSON(w, http.StatusOK, map[string]any{"id": entry.ID, "role": role})
+}
+
+func (s *ProductionServer) invitationEvent(invite sharing.Invitation) map[string]any {
+	ownerName, _ := s.sharing.AccountName(invite.Owner)
+	return map[string]any{
+		"type": "map_invitation", "mapId": invite.MapID, "name": invite.Name,
+		"owner": invite.Owner, "ownerName": ownerName, "role": invite.Role,
+		"token": invite.Token, "invitationId": invite.ID, "expiresAt": invite.ExpiresAt,
+	}
 }
 
 func (s *ProductionServer) accountEventsHandler(w http.ResponseWriter, request *http.Request) {
@@ -557,6 +588,9 @@ func (s *ProductionServer) accountEventsHandler(w http.ResponseWriter, request *
 		return
 	}
 	peer := &livePeer{conn: conn, deviceID: subscribe.DeviceID}
+	// Register before reading the inbox so a concurrent invite cannot fall
+	// between catch-up and live delivery. Keep ready first on this socket.
+	peer.mu.Lock()
 	s.liveMu.Lock()
 	if s.accountEvents[identity.Account] == nil {
 		s.accountEvents[identity.Account] = map[*livePeer]struct{}{}
@@ -571,7 +605,12 @@ func (s *ProductionServer) accountEventsHandler(w http.ResponseWriter, request *
 		}
 		s.liveMu.Unlock()
 	}()
-	_ = peer.write(ctx, map[string]any{"type": "ready"})
+	err = s.sendInbox(ctx, conn, identity.Account)
+	peer.mu.Unlock()
+	if err != nil {
+		_ = conn.Close(websocket.StatusTryAgainLater, "invitation inbox unavailable")
+		return
+	}
 	for {
 		var message struct {
 			Type string `json:"type"`
@@ -589,6 +628,28 @@ func (s *ProductionServer) accountEventsHandler(w http.ResponseWriter, request *
 			return
 		}
 	}
+}
+
+func (s *ProductionServer) sendInbox(ctx context.Context, conn *websocket.Conn, account protocol.AccountID) error {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	pending, err := s.sharing.PendingInvitations(ctx, account)
+	if err != nil {
+		return err
+	}
+	ids := make([]string, len(pending))
+	for i, invite := range pending {
+		ids[i] = invite.ID
+	}
+	if err := wsjson.Write(ctx, conn, map[string]any{"type": "ready", "invitationIds": ids}); err != nil {
+		return err
+	}
+	for _, invite := range pending {
+		if err := wsjson.Write(ctx, conn, s.invitationEvent(invite)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *ProductionServer) broadcastAccount(account protocol.AccountID, excludeDeviceID string, event any) {
@@ -613,6 +674,11 @@ func (s *ProductionServer) meHandler(w http.ResponseWriter, request *http.Reques
 }
 
 func (s *ProductionServer) sessionLogin(w http.ResponseWriter, request *http.Request) {
+	if request.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
 	if s.session == nil {
 		http.Error(w, "session authentication unavailable", http.StatusServiceUnavailable)
 		return
@@ -626,11 +692,17 @@ func (s *ProductionServer) sessionLogin(w http.ResponseWriter, request *http.Req
 		return
 	}
 	identity, value, err := s.session.Login(request.Context(), credentials.Username, credentials.Password)
-	if err != nil {
+	if errors.Is(err, auth.ErrInvalidCredentials) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	http.SetCookie(w, &http.Cookie{Name: "AuthSession", Value: value, Path: "/", HttpOnly: true, Secure: request.TLS != nil, SameSite: http.SameSiteLaxMode})
+	if err != nil {
+		// The desktop forgets saved credentials on 401, but retries outages.
+		http.Error(w, "session authentication unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	http.SetCookie(w, &http.Cookie{Name: "AuthSession", Value: value, Path: "/", HttpOnly: true, Secure: s.secureCookies || request.TLS != nil, SameSite: http.SameSiteLaxMode})
 	s.sharing.RememberAccountName(identity.Account, identity.DisplayName)
 	writeJSON(w, http.StatusOK, map[string]string{"accountId": string(identity.Account), "name": identity.DisplayName})
 }

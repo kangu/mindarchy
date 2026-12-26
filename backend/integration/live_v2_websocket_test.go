@@ -47,17 +47,15 @@ func TestRealCouchDBLiveV2WebSocketMergeDurabilityRolesAndRestart(t *testing.T) 
 func v2ServerWithStore(t *testing.T, store couch.Store) (*httptest.Server, *httpapi.ProductionServer) {
 	t.Helper()
 	sessions := &fakeCouchSessions{}
-	var handler http.Handler
 	mux := http.NewServeMux()
 	mux.HandleFunc("/_session", sessions.handle)
-	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { handler.ServeHTTP(w, r) })
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
 	service := sharing.NewPersistentService(store)
 	service.SetAccountIDResolver(auth.AccountIDForName)
 	production := httpapi.NewProductionServer(nil, nil, service, auth.NewCouchSession(server.URL), rooms.NewManager(store))
 	t.Cleanup(production.Close)
-	handler = production.Handler()
+	mux.Handle("/", production.Handler())
 	return server, production
 }
 
@@ -175,10 +173,14 @@ func exerciseV2WebSockets(t *testing.T, server *httptest.Server, store couch.Sto
 	}
 	decode(t, response, &created)
 	id := created.ID
+	// Most owners are already editing when an offline invitee comes back.
+	sender, initial := dialV2(t, owner, server.URL, id)
 	inviteV2Role(t, owner, editor, server.URL, id, "editor", "editor")
 	inviteV2Role(t, owner, viewer, server.URL, id, "viewer", "viewer")
-	sender, initial := dialV2(t, owner, server.URL, id)
 	peer, peerInitial := dialV2(t, editor, server.URL, id)
+	if peerInitial["role"] != "editor" {
+		t.Fatalf("newly accepted role missing from live handshake: %v", peerInitial["role"])
+	}
 	ownerID, editorID := accountID(t, owner, server.URL), accountID(t, editor, server.URL)
 	roster := readPresenceV2(t, sender, 2)
 	participants, ok := roster["participants"].([]any)

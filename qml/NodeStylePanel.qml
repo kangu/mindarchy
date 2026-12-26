@@ -1,4 +1,5 @@
 import QtQuick
+import "inset" as Inset
 import Mindarchy 1.0
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -29,7 +30,7 @@ ColumnLayout {
         required property var choices
         spacing: 4; Layout.fillWidth: true
         Label { text: parent.label + (panel.mixed(parent.field) ? " · Mixed" : ""); color: (ShellTheme.colors["#d5e1e9"] || "#d5e1e9") }
-        ComboBox {
+        Inset.ComboBox {
             id: combo; objectName: "style-" + parent.field
             Layout.fillWidth: true; model: parent.choices; textRole: "label"; valueRole: "value"
             currentIndex: { var v=panel.values[parent.field]; for(var i=0;i<model.length;i++) if(model[i].value===v) return i; return -1 }
@@ -45,7 +46,7 @@ ColumnLayout {
         property int factor: maximum === 20 ? 10 : 1
         Layout.fillWidth: true
         Label { Layout.fillWidth: true; text: parent.label + (panel.mixed(parent.field) ? " · Mixed" : ""); color: (ShellTheme.colors["#d5e1e9"] || "#d5e1e9") }
-        SpinBox {
+        Inset.SpinBox {
             objectName: "style-" + parent.field; Layout.preferredWidth: 112
             from: parent.minimum * parent.factor; to: parent.maximum * parent.factor; editable: true
             value: Math.round((panel.values[parent.field] || 0) * parent.factor)
@@ -60,9 +61,9 @@ ColumnLayout {
         required property string field
         Layout.fillWidth: true
         Label { Layout.fillWidth: true; text: fieldRow.label; color: (ShellTheme.colors["#d5e1e9"] || "#d5e1e9") }
-        Button {
+        Inset.Button {
             objectName: "style-" + fieldRow.field + "-picker"
-            implicitWidth: 36; implicitHeight: 32
+            implicitWidth: 36; compact: true; horizontalPadding: 4
             Accessible.name: fieldRow.label + " color"
             contentItem: Rectangle { color: panel.values[fieldRow.field] || "transparent"; radius: 4; border.color: (ShellTheme.colors["#718896"] || "#718896")
                 Label { anchors.centerIn: parent; text: panel.mixed(fieldRow.field) ? "…" : ""; color: "white" }
@@ -83,8 +84,8 @@ ColumnLayout {
     RowLayout {
         Layout.fillWidth: true
         Section { text: "SHAPE & SIZE"; Layout.fillWidth: true }
-        Button {
-            objectName: "style-reset"; text: "Reset to theme"; flat: true; font.pixelSize: 11; Layout.alignment: Qt.AlignBottom
+        Inset.Button {
+            compact: true; objectName: "style-reset"; text: "Reset to theme"; flat: true; font.pixelSize: 11; Layout.alignment: Qt.AlignBottom
             ToolTip.visible: hovered; ToolTip.text: "Clear custom appearance and title formatting on selected nodes"
             onClicked: { if(panel.commitEditor("")) controller.resetNodeStyle() }
         }
@@ -95,7 +96,7 @@ ColumnLayout {
         {label:"Hexagon",value:4}, {label:"Octagon",value:7}] }
     ColumnLayout {
         Layout.fillWidth: true; spacing: 10
-    CheckBox {
+    Inset.CheckBox {
         visible: !panel.calendarNode; objectName: "style-fixedWidth"; text: "Fixed width" + (panel.mixed("width") ? " · Mixed" : "")
         checked: panel.values.width > 0
         onClicked: panel.apply("width", checked ? Math.max(70,Math.min(1200,panel.values.actualWidth)) : 0)
@@ -120,7 +121,7 @@ ColumnLayout {
         text: "This connection style draws its own strokes."
         color: (ShellTheme.colors["#94a9b7"] || "#94a9b7"); font.pixelSize: 11
     }
-    CheckBox {
+    Inset.CheckBox {
         objectName: "style-themeBranchWidth"; text: "Use theme thickness"
         checked: panel.values.themeBranchWidth && !panel.mixed("themeBranchWidth")
         onClicked: {
@@ -132,7 +133,7 @@ ColumnLayout {
     NumberField { label: "Thickness (px)"; field: "branchWidth" }
     ColorField { label: "Branch"; field: "branch" }
     Section { text: "TEXT" }
-    ComboBox {
+    Inset.ComboBox {
         objectName: "style-fontFamily"; Layout.fillWidth: true; model: controller.fontFamilies; editable: true
         currentIndex: model.indexOf(panel.values.fontFamily)
         displayText: panel.mixed("fontFamily") ? "Mixed fonts" : panel.values.fontFamily
@@ -141,7 +142,7 @@ ColumnLayout {
         onActivated: panel.apply("fontFamily",currentText)
         onAccepted: { if (editText !== "Mixed fonts") panel.apply("fontFamily",editText) }
     }
-    ComboBox {
+    Inset.ComboBox {
         objectName: "style-fontFace"; Layout.fillWidth: true
         model: ["Regular", "Bold", "Italic", "Bold Italic"]
         currentIndex: (panel.values.bold ? 1 : 0) + (panel.values.italic ? 2 : 0)
@@ -160,10 +161,10 @@ ColumnLayout {
         Repeater {
             model: [{key:"bold",label:"B",name:"Bold"},{key:"italic",label:"I",name:"Italic"},
                     {key:"underline",label:"U",name:"Underline"},{key:"strike",label:"S",name:"Strikethrough"}]
-            Button {
+            Inset.Button {
                 required property var modelData
                 objectName: "style-" + modelData.key
-                Layout.fillWidth: true; text: modelData.label; checkable: true
+                compact: true; Layout.fillWidth: true; text: modelData.label; checkable: true
                 checked: panel.values[modelData.key] && !panel.mixed(modelData.key)
                 font.bold: modelData.key==="bold"; font.italic: modelData.key==="italic"
                 font.underline: modelData.key==="underline"; font.strikeout: modelData.key==="strike"

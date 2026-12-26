@@ -1,8 +1,9 @@
 import QtQuick
+import "inset" as Inset
 import Mindarchy 1.0
 import QtQuick.Controls
 
-Button {
+Inset.Button {
     id: card
     required property var theme
     objectName: "theme-" + theme.id
@@ -11,12 +12,7 @@ Button {
     checkable: false
     focusPolicy: Qt.StrongFocus
     Accessible.name: theme.name + (checked ? ", current theme" : ", apply theme")
-    background: Rectangle {
-        radius: 9
-        color: card.down ? (ShellTheme.colors["#334653"] || "#334653") : (ShellTheme.colors["#23323c"] || "#23323c")
-        border.width: card.checked || card.activeFocus ? 2 : 1
-        border.color: card.checked || card.activeFocus ? (ShellTheme.colors["#70d8c4"] || "#70d8c4") : (ShellTheme.colors["#3a4b57"] || "#3a4b57")
-    }
+    horizontalPadding: 8; verticalPadding: 8
     contentItem: Item {
         Canvas {
             id: preview

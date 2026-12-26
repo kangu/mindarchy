@@ -117,6 +117,18 @@ Search matches plain node titles, notes, and date-entry text, ignoring case and 
 
 New Map receives keyboard focus first. Arrow keys move spatially through the grid and skip unavailable files. Tab and Shift+Tab cycle through New Map, Open Map and the available cards. Enter or Space activates the focused item. Home/End focus the first/last available card, and Escape focuses New Map. Command-N/Command-O on macOS (Ctrl-N/Ctrl-O elsewhere) open Welcome in a new window or open a map. The New Map button on Welcome starts a blank map in that window. Keyboard-focused cards scroll into view, and cancelling the file picker restores focus to the invoking control.
 
+## Sharing
+
+- Choose **Share** in the toolbar. Sign in with an account on the same server as your collaborators. The default is `https://share.mindarchy.xyz`.
+- Enter a username, choose **Can edit** or **Can view**, then choose **Share and invite**. Leave the username blank and choose **Start sharing** to upload just for yourself. The owner can invite more people at any time. **People** shows who has access and which invitations are pending.
+- If you were offline, the invitation arrives automatically when Mindarchy reconnects to your account. Choose **Review invitation** on Welcome to see who invited you, the permission and the expiry date. **Accept** gives you access and opens the map. You have seven days from the day it was sent.
+- Open **All shared maps** from Welcome or **Shared maps** in the sharing sheet to return to an invitation. **Mark all read** clears the badge and keeps pending invitations available. **Open** returns to a map you already have access to. Mindarchy opens a separate window when the current one contains work.
+- For an older server or a missing invitation, ask the owner to use **Copy code** and send it privately. Choose **Use invitation code**, paste it and choose **Accept**. The code works for the invited account until the invitation expires or is replaced.
+- **Live** means the map is connected. Open the sheet to check whether changes have reached the server. A map opened directly from **Shared maps** clears its edited indicator after the server confirms the save. A local file or draft still needs its own save.
+- **View only** lets you read, search and copy while the owner and editors make changes. Expanding or folding a branch as a viewer affects only your view.
+- **Stop syncing** disconnects this copy. The map stays on the server and other people keep their access. To reconnect, open the map from **Shared maps**.
+- Choose your name at the bottom of the sheet to sign out or change servers. See [remembered login](remembered-sharing-login.md) for what stays on the device.
+
 ## Header file menu
 
 The header’s File control groups New Map, Open Map, Save Map, Export map as PNG and Quit (Exit on Windows) in one dropdown. Export renders the whole map offscreen, without selection handles or other overlays, and reports success or failure in a toast. Quit asks every open window to confirm unsaved changes. Press F6 to move keyboard focus to the toolbar; Left/Right move between buttons and Escape returns to the map. It uses a compact document-stack icon and follows the shell palette. The New Map command opens Welcome in a new window; the New Map button on Welcome begins a blank document. The menu supports arrow navigation, activation and Escape dismissal; invoking the welcome window commits pending title edits first.

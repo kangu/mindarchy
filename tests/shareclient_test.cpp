@@ -37,6 +37,7 @@ public:
                 } else if (path.contains("/v1/maps/")) {
                     body = "{\"ID\":\"m-123\",\"Owner\":\"ada\",\"Snapshot\":\"aGVsbG8=\"}";
                 }
+                if (m_invalidResponse) body = "<html>Sign in to Wi-Fi</html>";
                 const QByteArray statusText = status == 200 ? "200 OK" : (status == 503 ? "503 Service Unavailable" : "401 Unauthorized");
                 const QByteArray setCookie = (path.endsWith("/v1/auth/session") && status == 200)
                     ? QByteArray("Set-Cookie: AuthSession=tok-ada; Path=/; HttpOnly\r\n") : QByteArray();
@@ -51,6 +52,7 @@ public:
     int port() const { return m_server.serverPort(); }
     int m_loginStatus = 200;
     bool m_validLogin = false;
+    bool m_invalidResponse = false;
     QStringList m_requests;
 private:
     QTcpServer m_server;
@@ -225,6 +227,65 @@ private slots:
         QCOMPARE(client.signedIn(), false);
         QCOMPARE(signedSpy.count(), 0);
     }
+    void cancelledLoginCannotCompleteOrSaveCredentials() {
+        StubHttpServer server;
+        server.m_validLogin = true;
+        server.start();
+        ShareClient client;
+        auto vault = std::make_shared<MemoryCredentialStore>();
+        client.enableRememberedLogin(vault);
+        client.setBaseUrl(QString("http://127.0.0.1:%1").arg(server.port()));
+        QSignalSpy failure(&client, &ShareClient::loginFailed);
+        client.login("ada", "secret");
+        QVERIFY(client.reconnecting());
+        client.cancelLogin();
+        QVERIFY(!client.reconnecting());
+        QVERIFY(!client.signedIn());
+        QVERIFY(vault->entries.isEmpty());
+        QVERIFY(failure.isEmpty());
+        client.login("ada", "second");
+        QTRY_VERIFY(client.signedIn());
+        QCOMPARE(vault->entries.size(), 1);
+        QCOMPARE(QJsonDocument::fromJson(vault->entries.constBegin().value()).object()["password"].toString(), "second");
+    }
+
+    void unexpectedServerPageNeverLooksLikeSuccessOrAnEmptyLibrary() {
+        StubHttpServer server;
+        server.m_validLogin = true;
+        server.start();
+        ShareClient client;
+        client.setBaseUrl(QString("http://127.0.0.1:%1").arg(server.port()));
+        QSignalSpy login(&client, &ShareClient::loginFailed);
+        QSignalSpy errors(&client, &ShareClient::error);
+        QSignalSpy ready(&client, &ShareClient::mapsReady);
+        QSignalSpy maps(&client, &ShareClient::mapsFailed);
+        QSignalSpy members(&client, &ShareClient::membersFailed);
+        QSignalSpy state(&client, &ShareClient::mapStateFailed);
+        QSignalSpy created(&client, &ShareClient::mapCreated);
+        client.maps();
+        QTRY_COMPARE(ready.size(), 1);
+        const auto previous = client.mapSummaries();
+        QVERIFY(!previous.isEmpty());
+        server.m_invalidResponse = true;
+        client.login("ada", "secret");
+        QTRY_COMPARE(login.size(), 1);
+        QVERIFY(!client.signedIn());
+        client.maps();
+        client.members("a1b2c3");
+        client.fetchMapState("a1b2c3");
+        QTRY_COMPARE(maps.size(), 1);
+        QTRY_COMPARE(members.size(), 1);
+        QTRY_COMPARE(state.size(), 1);
+        QCOMPARE(ready.size(), 1);
+        QCOMPARE(client.mapSummaries(), previous);
+        QVERIFY(errors.isEmpty());
+        client.createMap("{}", "Planning");
+        client.account();
+        QTRY_COMPARE(errors.size(), 2);
+        QVERIFY(created.isEmpty());
+        QVERIFY(!client.signedIn());
+    }
+
     void listAndCreateMaps() {
         StubHttpServer server;
         server.start();
@@ -256,6 +317,7 @@ private slots:
         QTRY_COMPARE(sentSpy.count(), 1);
         QCOMPARE(codeSpy.count(), 1);
         QCOMPARE(codeSpy.first().first().toString(), QString("tok-9"));
+        QVERIFY(!codeSpy.first().at(1).toBool()); // Older servers only offer a code.
         QSignalSpy acceptedSpy(&client, &ShareClient::inviteAccepted);
         client.acceptInvite("tok-9");
         QTRY_COMPARE(acceptedSpy.count(), 1);

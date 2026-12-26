@@ -5,3 +5,9 @@
 /mindarchy-server
 /mindarchy-server-darwin
 /mindarchy-maintenance
+server.env
+server.env.*
+/data/
+/selfhost/data/
+*.sqlite3
+*.sqlite3-*

@@ -13,8 +13,10 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 
 	"mindarchy/backend/internal/protocol"
+	"mindarchy/backend/internal/storage"
 )
 
 var ownerName = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,127}$`)
@@ -41,6 +43,10 @@ func NewMapStore(base, database, user, password string) *MapStore {
 }
 func (s *MapStore) Ping(ctx context.Context) error          { return s.catalog.Ping(ctx) }
 func (s *MapStore) EnsureIndexes(ctx context.Context) error { return s.catalog.EnsureIndexes(ctx) }
+func (s *MapStore) Close() error {
+	s.catalog.client.CloseIdleConnections()
+	return nil
+}
 func (s *MapStore) physical(database string) *StoreClient {
 	c := *s.catalog
 	c.db = database
@@ -145,20 +151,8 @@ func (s *MapStore) InitializeMap(ctx context.Context, id protocol.MapID, owner p
 		return fmt.Errorf("create map database: %d", res.StatusCode)
 	}
 	// Deny direct access to application users; all reads/writes go through Go ACLs.
-	security, _ := json.Marshal(map[string]any{"admins": map[string]any{"names": []string{s.catalog.user}, "roles": []string{"_admin"}}, "members": map[string]any{"names": []string{s.catalog.user}, "roles": []string{"_admin"}}})
-	req, err = http.NewRequestWithContext(ctx, http.MethodPut, s.catalog.base+"/"+url.PathEscape(database)+"/_security", bytes.NewReader(security))
-	if err != nil {
+	if err := target.restrictAccess(ctx); err != nil {
 		return err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.SetBasicAuth(s.catalog.user, s.catalog.pass)
-	res, err = s.catalog.client.Do(req)
-	if err != nil {
-		return err
-	}
-	res.Body.Close()
-	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return fmt.Errorf("secure map database: %d", res.StatusCode)
 	}
 	// Publishing this route happens only after the empty database is protected.
 	return s.catalog.put(ctx, document{ID: headID(id), Kind: "head", Database: database, MapOwner: owner,
@@ -299,6 +293,24 @@ func (s *MapStore) ensureCandidates(ctx context.Context, id protocol.MapID, next
 				changed = true
 			}
 		}
+		// Publish only an expiry upper bound before the map CAS. Never
+		// shrink it on a concurrent accept or a failed replacement.
+		now := time.Now().Unix()
+		for account, expiry := range doc.InvitationCandidates {
+			if expiry <= now {
+				delete(doc.InvitationCandidates, account)
+				changed = true
+			}
+		}
+		for account, invite := range next.PendingInvitations {
+			if invite.ExpiresAt > now && invite.ExpiresAt > doc.InvitationCandidates[account] {
+				if doc.InvitationCandidates == nil {
+					doc.InvitationCandidates = make(map[protocol.AccountID]int64)
+				}
+				doc.InvitationCandidates[account] = invite.ExpiresAt
+				changed = true
+			}
+		}
 		if !changed {
 			return nil
 		}
@@ -322,6 +334,10 @@ func (s *MapStore) CompareAndSwapHead(ctx context.Context, id protocol.MapID, re
 	}
 	return target.CompareAndSwapHead(ctx, id, rev, next)
 }
+func (s *MapStore) InvitationCandidates(ctx context.Context, account protocol.AccountID, now int64) ([]protocol.MapID, error) {
+	return s.catalog.InvitationCandidates(ctx, account, now)
+}
+
 func (s *MapStore) ListAccountMaps(ctx context.Context, account protocol.AccountID, after string, limit int) ([]MapSummary, string, error) {
 	if limit < 1 || limit > 200 {
 		return nil, "", fmt.Errorf("invalid page size")
@@ -341,20 +357,11 @@ func (s *MapStore) ListAccountMaps(ctx context.Context, account protocol.Account
 			if err != nil {
 				return nil, "", err
 			}
-			if head.Deleted || head.ACL[account] == "" {
+			entry, visible := storage.Summary(candidate.ID, account, head)
+			if !visible {
 				continue
 			}
-			owner := protocol.AccountID("")
-			for a, role := range head.ACL {
-				if role == "owner" {
-					owner = a
-				}
-			}
-			name := head.Name
-			if name == "" {
-				name = string(candidate.ID)
-			}
-			result = append(result, MapSummary{ID: candidate.ID, Name: name, Owner: owner, ACL: map[string]string{string(account): head.ACL[account]}})
+			result = append(result, entry)
 			if len(result) > limit {
 				return result[:limit], string(result[limit-1].ID), nil
 			}

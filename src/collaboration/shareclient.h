@@ -26,6 +26,7 @@ public:
 
     Q_INVOKABLE virtual void setBaseUrl(const QString &url);
     Q_INVOKABLE virtual void login(const QString &username, const QString &password);
+    void cancelLogin();
     Q_INVOKABLE void account();
     void signOut();
     Q_INVOKABLE virtual void maps();
@@ -54,11 +55,15 @@ signals:
     void sessionMessage(const QString &message);
     void loginFailed(QString code);
     void mapsReady();
+    void mapsFailed(const QString &message);
+    void membersFailed(const QString &mapId);
+    void mapStateFailed(const QString &mapId, const QString &message);
     void mapStateReady(QString mapId, QByteArray state, quint64 seq);
     void mapCreated(QString mapId);
     void inviteAccepted(QString mapId, QString role);
+    void invitationUnavailable(const QString &token);
     void inviteSent();
-    void invitationReady(const QString &code);
+    void invitationReady(const QString &code, bool automaticDelivery);
     void membersReady(const QString &mapId, const QVariantList &members);
     void error(QString message);
 
@@ -85,4 +90,6 @@ private:
     QHash<QString, MapState> m_mapStates;
     QVariantList m_mapSummaries;
     QString m_notificationDeviceId;
+    quint64 m_membersRequest = 0;
+    quint64 m_mapStateRequest = 0;
 };

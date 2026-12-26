@@ -190,6 +190,16 @@ private slots:
         Engine legacy; QVERIFY(legacy.open(dir.filePath("same.json")));
         QCOMPARE(renderMapPreview(engine),renderMapPreview(legacy));
     }
+    void menuPreviewPreservesMapAndEmphasizesFineLines() {
+        Engine engine;
+        engine.loadFixture(15);
+        const QSize size(208,136);
+        const auto original = renderMapPreview(engine, size);
+        const auto thumbnail = renderMapPreview(engine, size, 3.2);
+        QCOMPARE(thumbnail.size(), original.size());
+        QVERIFY(thumbnail != original);
+        QCOMPARE(renderMapPreview(engine, size), original);
+    }
     void boundsAndLayouts() {
         Engine engine;
         for(auto layout:{"Horizontal","Vertical","Compact"}) {

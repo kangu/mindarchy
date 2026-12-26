@@ -13,9 +13,9 @@ import (
 	"regexp"
 	"time"
 
-	"mindarchy/backend/internal/couch"
 	"mindarchy/backend/internal/liveops"
 	"mindarchy/backend/internal/protocol"
+	"mindarchy/backend/internal/storage"
 )
 
 const liveFlushDelay = 500 * time.Millisecond
@@ -70,8 +70,30 @@ func (m *Manager) OpenLive(ctx context.Context, id protocol.MapID) (*LiveRoom, e
 	state.mu.Lock()
 	defer state.mu.Unlock()
 	if state.live != nil && !state.live.closed {
+		// An invitee can join while the owner has an open room with unsaved
+		// edits. Refresh the permissions without replacing its working copy.
+		current, err := m.store.LoadHead(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if current.Deleted {
+			return nil, ErrAccessDenied
+		}
+		state.live.head.ACL = current.ACL
 		return state.live, nil
 	}
+	// The first invitation and the first Live upgrade can start together.
+	// Reload on conflict to keep the invitation and any new permissions.
+	for attempt := 0; attempt < 4; attempt++ {
+		room, err := m.loadLiveLocked(ctx, id, state)
+		if !errors.Is(err, storage.ErrConflict) {
+			return room, err
+		}
+	}
+	return nil, storage.ErrConflict
+}
+
+func (m *Manager) loadLiveLocked(ctx context.Context, id protocol.MapID, state *roomState) (*LiveRoom, error) {
 	head, err := m.store.LoadHead(ctx, id)
 	if err != nil {
 		return nil, err
@@ -86,7 +108,7 @@ func (m *Manager) OpenLive(ctx context.Context, id protocol.MapID) (*LiveRoom, e
 		if err != nil {
 			return nil, err
 		}
-		var b couch.Batch
+		var b storage.Batch
 		if err := json.Unmarshal(payload, &b); err != nil {
 			return nil, err
 		}
@@ -237,7 +259,7 @@ func (r *LiveRoom) SubmitTo(ctx context.Context, account protocol.AccountID, pay
 			return fmt.Errorf("invalid operation receipt")
 		}
 		return r.ackDuplicate(receipt, hash, reply)
-	} else if !errors.Is(err, couch.ErrNotFound) {
+	} else if !errors.Is(err, storage.ErrNotFound) {
 		return err
 	}
 	if len(r.pending) >= liveMaxPending || r.pendingBytes+len(payload) > liveMaxPendingBytes {
@@ -296,7 +318,15 @@ func (r *LiveRoom) Flush(ctx context.Context) error {
 	if r.closed || len(r.pending) == 0 {
 		return nil
 	}
-	err := r.flushLocked(ctx)
+	// Accepting an invitation advances the head revision without changing
+	// the edit sequence. Retry against that head before reporting a failure.
+	var err error
+	for attempt := 0; attempt < 4; attempt++ {
+		err = r.flushLocked(ctx)
+		if !errors.Is(err, storage.ErrConflict) {
+			break
+		}
+	}
 	if err != nil {
 		r.broadcast(LiveEvent{Type: "rejected", Code: "storage_unavailable", Epoch: r.epoch, Revision: r.revision})
 		if !r.closed {
@@ -340,7 +370,7 @@ func (r *LiveRoom) flushLocked(ctx context.Context) error {
 	for i := range receipts {
 		receipts[i].Seq = head.Seq + 1
 	}
-	batch := couch.Batch{Parent: head.BatchID, Seq: head.Seq + 1, ReceiptSeq: head.Seq + 1, Changes: snapshot, Operations: receipts}
+	batch := storage.Batch{Parent: head.BatchID, Seq: head.Seq + 1, ReceiptSeq: head.Seq + 1, Changes: snapshot, Operations: receipts}
 	data, _ := json.Marshal(batch)
 	hash := sha256.Sum256(data)
 	batch.ID = fmt.Sprintf("map:%s:batch:%x", r.id, hash)
@@ -402,7 +432,7 @@ func (r *LiveRoom) recoverCommit(ctx context.Context, head protocol.Head) error 
 	if err != nil {
 		return err
 	}
-	var batch couch.Batch
+	var batch storage.Batch
 	if json.Unmarshal(raw, &batch) != nil || batch.ID != head.BatchID || batch.Parent != r.head.BatchID || batch.Seq != head.Seq || len(batch.Operations) == 0 || len(batch.Operations) > len(r.pending) {
 		return liveError(protocol.ErrorResync)
 	}

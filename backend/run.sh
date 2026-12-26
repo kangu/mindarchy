@@ -18,9 +18,7 @@ if [[ -f "$env_file" ]]; then
     source "$env_file"
     set +a
 fi
-export MINDARCHY_COUCHDB_URL="${MINDARCHY_COUCHDB_URL:-http://127.0.0.1:5984}"
-: "${MINDARCHY_COUCHDB_USER:?Set MINDARCHY_COUCHDB_USER in your environment or backend/.env}"
-: "${MINDARCHY_COUCHDB_PASSWORD:?Set MINDARCHY_COUCHDB_PASSWORD in your environment or backend/.env}"
+# The binary validates only the settings for the selected storage engine.
 if [[ ! -x "$backend_dir/mindarchy-server" ]]; then
     echo 'Server binary missing. Run backend/build.sh first.' >&2
     exit 1

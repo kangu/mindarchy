@@ -375,7 +375,8 @@ int main(int argc, char **argv) {
         if(recovery && !QFileInfo::exists(placementFile)) {
             std::unique_ptr<QSettings> defaults(AppIdentity::windowSettings());
             QSettings individual(placementFile,QSettings::IniFormat);
-            for(const auto &key:defaults->allKeys()) individual.setValue(key,defaults->value(key));
+            for(const auto &key:defaults->allKeys())
+                if(AppIdentity::isWindowPlacementKey(key)) individual.setValue(key,defaults->value(key));
             individual.sync();
         }
         auto *placement=new WindowPlacement(window,placementFile);
@@ -383,7 +384,8 @@ int main(int argc, char **argv) {
             placement->save();
             QSettings individual(placementFile,QSettings::IniFormat);
             std::unique_ptr<QSettings> defaults(AppIdentity::windowSettings());
-            for(const auto &key:individual.allKeys()) defaults->setValue(key,individual.value(key));
+            for(const auto &key:individual.allKeys())
+                if(AppIdentity::isWindowPlacementKey(key)) defaults->setValue(key,individual.value(key));
             defaults->sync();
         });
     }

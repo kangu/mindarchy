@@ -1,4 +1,5 @@
 import QtQuick
+import "inset" as Inset
 import Mindarchy 1.0
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -27,7 +28,7 @@ Dialog {
     }
     function openColor(color) { choose(color); open() }
     onSelectedColorChanged: hex.text = selectedColor.toString()
-    background: Rectangle { color: (ShellTheme.colors["#17232c"] || "#17232c"); radius: 12; border.color: (ShellTheme.colors["#40545f"] || "#40545f") }
+    background: Inset.Surface {}
     header: Label { text: picker.title; color: (ShellTheme.colors["#e0e9ee"] || "#e0e9ee"); font.pixelSize: 17; font.bold: true; padding: 20; bottomPadding: 0 }
     contentItem: ColumnLayout {
         spacing: 12
@@ -38,10 +39,10 @@ Dialog {
                 model: ["#ffffff", "#e0e9ee", "#a5b5bf", "#718896", "#473c32", "#253540", "#17232c", "#000000",
                         "#ef8585", "#f3ac79", "#f3ddb4", "#e5cc69", "#9fc978", "#36b879", "#70d8c4", "#3da995",
                         "#83c8e5", "#669dda", "#9fafd3", "#858bdd", "#aca4dc", "#be8bc9", "#dc9cbe", "#e4c9c0"]
-                Button {
+                Inset.Button {
                     required property string modelData
                     objectName: "preset-" + modelData.substring(1)
-                    Layout.fillWidth: true; implicitHeight: 28; implicitWidth: 28
+                    Layout.fillWidth: true; implicitHeight: 28; implicitWidth: 28; horizontalPadding: 0
                     Accessible.name: "Color " + modelData
                     onClicked: picker.choose(modelData)
                     background: Rectangle {
@@ -124,10 +125,10 @@ Dialog {
         }
         RowLayout {
             Layout.fillWidth: true
-            Button { objectName: "colorTransparent"; text: "Transparent"; onClicked: picker.alpha = 0 }
+            Inset.Button { objectName: "colorTransparent"; text: "Transparent"; onClicked: picker.alpha = 0 }
             Item { Layout.fillWidth: true }
-            Button { objectName: "colorCancel"; text: "Cancel"; onClicked: picker.reject() }
-            Button { objectName: "colorApply"; text: "Apply"; highlighted: true; enabled: picker.validHex; onClicked: picker.accept() }
+            Inset.Button { objectName: "colorCancel"; text: "Cancel"; onClicked: picker.reject() }
+            Inset.Button { objectName: "colorApply"; text: "Apply"; highlighted: true; enabled: picker.validHex; onClicked: picker.accept() }
         }
     }
 }

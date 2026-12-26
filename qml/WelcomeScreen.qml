@@ -1,8 +1,10 @@
 import QtQuick
+import "inset" as Inset
 import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Dialogs
 import Mindarchy 1.0
+import "ShareStatus.js" as ShareStatus
 
 FocusScope {
     id: home
@@ -10,16 +12,24 @@ FocusScope {
     required property var host
     property var maps: []
     property var sharedMaps: []
+    readonly property bool signedIn: host.sharingCoordinator && host.sharingCoordinator.signedIn
+    readonly property bool restoringLogin: !signedIn && host.sharingCoordinator && host.sharingCoordinator.reconnecting
+    readonly property int unreadCount: signedIn ? host.sharingCoordinator.unreadSharedMaps.length : 0
+    readonly property var newInvitations: signedIn
+        ? host.sharingCoordinator.unreadSharedMaps.filter(item => !!item.inviteToken) : []
+    readonly property string invitationSummary: {
+        if (!newInvitations.length) return ""
+        if (newInvitations.length > 1) return "You have " + newInvitations.length + " new invitations."
+        const invitation = newInvitations[0]
+        const sender = invitation.owner ? invitation.owner + " invited you to " : "You’ve been invited to "
+        return sender + "“" + (invitation.name || "Untitled map") + "”."
+    }
     property string errorText: ""
     property string locatePath: ""
     readonly property color ink: host.ink
     readonly property color muted: host.muted
     readonly property color surface: ShellTheme.colors["#172129"] || "#172129"
     readonly property color line: ShellTheme.colors["#2a3943"] || "#2a3b46"
-    // Hover and card fills follow the shell theme; fallbacks keep the default look.
-    readonly property color hoverFill: ShellTheme.colors["#2a3d48"] || "#263a45"
-    readonly property color cardFill: ShellTheme.colors["#122029"] || "#14232b"
-    readonly property color cardHover: ShellTheme.colors["#1e2c36"] || "#1d3039"
     readonly property color thumbFill: ShellTheme.colors["#111920"] || "#0d171d"
     readonly property int columns: width >= 1100 ? 3 : width >= 720 ? 2 : 1
 
@@ -33,12 +43,12 @@ FocusScope {
     property var pickerFocus: null
     function restorePickerFocus() { host.requestActivate(); pickerFocusTimer.restart() }
     function focusControl(item) {
-        if (!item || !item.enabled) return
+        if (host.modalInteraction || !item || !item.enabled) return
         item.forceActiveFocus(Qt.TabFocusReason)
         scrollFocusTimer.restart()
     }
     function ensureVisible(item) {
-        if (!host.welcomeVisible || !item || !item.activeFocus) return
+        if (host.modalInteraction || !host.welcomeVisible || !item || !item.activeFocus) return
         var flick = scroll.contentItem
         var y = item.mapToItem(flick.contentItem, 0, 0).y
         var target = flick.contentY
@@ -54,8 +64,8 @@ FocusScope {
             for (var i = 0; i < localRows.count; ++i) result.push(localRows.itemAt(i))
             return result
         }
-        for (var j = 0; j < sharedRows.count; ++j) result.push(sharedRows.itemAt(j))
         if (signInShared.visible) result.push(signInShared)
+        for (var j = 0; j < sharedRows.count; ++j) result.push(sharedRows.itemAt(j))
         return result
     }
     function navigate(event, source, group) {
@@ -108,7 +118,7 @@ FocusScope {
         errorText = ""; host.welcomeErrorText = ""; host.startWelcomeMap()
     }
     function openShared(entry) {
-        if (!entry || !host.sharingCoordinator || host.sharingCoordinator.reconnecting) return
+        if (!entry || !signedIn) return
         if (typeof desktopApplication !== "undefined" && desktopApplication)
             desktopApplication.openSharedMap(entry.serverUrl, entry.mapId)
         else if (host.sharingCoordinator) host.sharingCoordinator.joinSharedMap(entry.mapId)
@@ -121,6 +131,13 @@ FocusScope {
     }
     Connections {
         target: home.host.sharingCoordinator
+        function onSharedMapOpened(mapId, title) {
+            if (mapId !== home.host.sharingCoordinator.mapId) return
+            const target = home.host
+            target.welcomeErrorText = ""
+            target.welcomeVisible = false
+            target.focusDocument()
+        }
         function onRecentSharedMapsChanged() { home.refresh() }
         function onSignedInChanged() { home.refresh() }
         function onReconnectingChanged() { home.refresh() }
@@ -128,7 +145,7 @@ FocusScope {
     Timer { id: scrollFocusTimer; interval: 0; onTriggered: home.ensureVisible(home.host.activeFocusItem) }
     Timer { id: pickerFocusTimer; interval: 0; onTriggered: if (home.visible) home.focusControl(home.pickerFocus || openFile) }
     Timer { id: initialFocusTimer; interval: 0; onTriggered: home.focusControl(blankMap) }
-    Shortcut { sequence: "Escape"; enabled: home.host.welcomeReturnDocumentId > 0; onActivated: home.goBack() }
+    Shortcut { sequence: "Escape"; enabled: !home.host.modalInteraction && home.host.welcomeReturnDocumentId > 0; onActivated: home.goBack() }
     Component.onCompleted: { refresh(); initialFocusTimer.start() }
 
     FileDialog {
@@ -174,13 +191,10 @@ FocusScope {
                         Layout.fillWidth: true; spacing: 14
                         Label { text: "Welcome back."; color: home.ink; font.pixelSize: home.width < 720 ? 26 : 32; font.weight: Font.DemiBold; font.letterSpacing: -.8 }
                         Item { Layout.fillWidth: true }
-                        Button {
-                            objectName: "welcomeBack"; visible: home.host.welcomeReturnDocumentId > 0
+                        Inset.Button {
+                            compact: true; objectName: "welcomeBack"; visible: home.host.welcomeReturnDocumentId > 0
                             text: "← Back"; Accessible.name: "Return to the previous window"
                             focusPolicy: Qt.StrongFocus; onClicked: home.goBack()
-                            background: Rectangle { radius: 7; color: parent.hovered || parent.activeFocus ? home.hoverFill : "transparent"; border.color: parent.activeFocus ? home.ink : home.line }
-                            contentItem: Text { text: parent.text; color: home.ink; font.pixelSize: 12; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-                            padding: 9
                         }
                     }
                     Label { text: "Start something new, pick up a local map, or continue a shared one."; color: home.muted; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true }
@@ -204,35 +218,27 @@ FocusScope {
                         id: newContent; anchors.fill: parent; anchors.margins: 14; spacing: 9
                         Label { text: "New map"; color: home.ink; font.pixelSize: 16; font.weight: Font.DemiBold }
                         Label { text: "Choose a starting point"; color: home.muted; font.pixelSize: 11 }
-                        Button {
+                        Inset.Button {
+                            highlighted: true
                             id: blankMap; objectName: "welcomeTemplateBlank"; text: "Blank map"
                             Layout.fillWidth: true; focusPolicy: Qt.StrongFocus; Accessible.name: "Create a blank map"
                             Keys.onPressed: function(event) { home.navigate(event, blankMap, "new") }
                             onActiveFocusChanged: if (activeFocus) home.ensureVisible(blankMap)
                             onClicked: home.createTemplate("blank")
-                            background: Rectangle { radius: 7; color: blankMap.activeFocus || blankMap.hovered ? "#98d5bd" : "#83ceb4"; border.width: blankMap.activeFocus ? 2 : 0; border.color: home.ink }
-                            contentItem: Text { text: blankMap.text; color: "#142a23"; font.pixelSize: 12; font.weight: Font.DemiBold; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-                            padding: 11
                         }
-                        Button {
+                        Inset.Button {
                             id: clientTemplate; objectName: "welcomeTemplateClient"; text: "Client planner"
                             Layout.fillWidth: true; focusPolicy: Qt.StrongFocus; Accessible.name: "Create a client planner map with work hours and meeting agendas"
                             Keys.onPressed: function(event) { home.navigate(event, clientTemplate, "new") }
                             onActiveFocusChanged: if (activeFocus) home.ensureVisible(clientTemplate)
                             onClicked: home.createTemplate("client-planner")
-                            background: Rectangle { radius: 7; color: clientTemplate.hovered ? home.hoverFill : "transparent"; border.color: clientTemplate.activeFocus ? home.ink : home.line }
-                            contentItem: Text { text: clientTemplate.text; color: home.ink; font.pixelSize: 12; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-                            padding: 11
                         }
-                        Button {
+                        Inset.Button {
                             id: meetingTemplate; objectName: "welcomeTemplateMeeting"; text: "Meeting agenda"
                             Layout.fillWidth: true; focusPolicy: Qt.StrongFocus; Accessible.name: "Create a meeting agenda map"
                             Keys.onPressed: function(event) { home.navigate(event, meetingTemplate, "new") }
                             onActiveFocusChanged: if (activeFocus) home.ensureVisible(meetingTemplate)
                             onClicked: home.createTemplate("meeting-agenda")
-                            background: Rectangle { radius: 7; color: meetingTemplate.hovered ? home.hoverFill : "transparent"; border.color: meetingTemplate.activeFocus ? home.ink : home.line }
-                            contentItem: Text { text: meetingTemplate.text; color: home.ink; font.pixelSize: 12; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-                            padding: 11
                         }
                     }
                 }
@@ -251,21 +257,19 @@ FocusScope {
                             Layout.fillWidth: true
                             Label { text: "Local files"; color: home.ink; font.pixelSize: 16; font.weight: Font.DemiBold }
                             Item { Layout.fillWidth: true }
-                            Button {
+                            Inset.Button {
+                                compact: true
                                 id: openFile; objectName: "welcomeOpenFile"; text: "Open file"
                                 Accessible.name: "Open a local map file"; focusPolicy: Qt.StrongFocus
                                 Keys.onPressed: function(event) { home.navigate(event, openFile, "local") }
                                 onClicked: home.openDocument()
-                                background: Rectangle { radius: 5; color: openFile.activeFocus || openFile.hovered ? home.hoverFill : "transparent"; border.color: openFile.activeFocus ? home.ink : home.line }
-                                contentItem: Text { text: openFile.text; color: home.ink; font.pixelSize: 10; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-                                padding: 7
                             }
                         }
                         Label { text: home.maps.length ? "Most recently modified" : "Open a file to begin your local collection."; color: home.muted; font.pixelSize: 11; wrapMode: Text.Wrap; Layout.fillWidth: true }
                         Repeater {
                             id: localRows
                             model: home.maps.length
-                            delegate: Button {
+                            delegate: Inset.Button {
                                 id: localRow
                                 required property int index
                                 readonly property var map: index < home.maps.length ? home.maps[index] : null
@@ -275,7 +279,8 @@ FocusScope {
                                 Keys.onPressed: function(event) { home.navigate(event, localRow, "local") }
                                 onActiveFocusChanged: if (activeFocus) home.ensureVisible(localRow)
                                 onClicked: if (map.available) home.openMap(map.path); else home.locateMissing(map.name)
-                                background: Rectangle { radius: 9; color: localRow.activeFocus || localRow.hovered ? home.cardHover : home.cardFill; border.width: localRow.activeFocus ? 2 : 1; border.color: localRow.activeFocus ? home.ink : home.line }
+                                implicitHeight: implicitContentHeight + topPadding + bottomPadding
+                                horizontalPadding: 9; verticalPadding: 9
                                 contentItem: ColumnLayout {
                                     spacing: 8
                                     Image {
@@ -297,7 +302,6 @@ FocusScope {
                                         Label { Layout.fillWidth: true; text: localRow.map.available ? "Modified " + localRow.map.modified : "Unavailable · choose Open file to locate"; color: home.muted; font.pixelSize: 10; elide: Text.ElideRight }
                                     }
                                 }
-                                padding: 9
                             }
                         }
                     }
@@ -322,37 +326,63 @@ FocusScope {
                         }
                         Label {
                             objectName: "welcomeSharedSignedOut"
-                            visible: !home.host.sharingCoordinator || (!home.host.sharingCoordinator.signedIn && !home.host.sharingCoordinator.reconnecting)
-                            text: "Sign in to reopen maps shared with your account."
+                            visible: !home.signedIn && !home.restoringLogin
+                            text: "Sign in to open a shared map or accept an invitation."
                             color: home.muted; wrapMode: Text.Wrap; Layout.fillWidth: true
                         }
                         Label {
                             objectName: "welcomeSharedConnecting"
-                            visible: home.host.sharingCoordinator && home.host.sharingCoordinator.reconnecting
-                            text: "Reconnecting… Saved shared maps will appear when you’re online."
+                            visible: home.restoringLogin
+                            text: "Signing in to shared maps…"
                             color: home.muted; wrapMode: Text.Wrap; Layout.fillWidth: true
                         }
                         Label {
                             objectName: "welcomeSharedEmpty"
-                            visible: home.host.sharingCoordinator && home.host.sharingCoordinator.signedIn && !home.sharedMaps.length
-                            text: "Maps you open from Shared with me will be remembered here."
+                            visible: home.signedIn && !home.sharedMaps.length && !home.newInvitations.length
+                            text: home.signedIn && home.host.sharingCoordinator.pendingInvitations.length
+                                ? "You can still accept invitations in Shared maps."
+                                : home.unreadCount ? "You have new shared maps." : "Maps you open will appear here."
                             color: home.muted; wrapMode: Text.Wrap; Layout.fillWidth: true
+                        }
+                        Label {
+                            objectName: "welcomeInvitationSummary"
+                            visible: home.newInvitations.length > 0
+                            text: home.invitationSummary
+                            textFormat: Text.PlainText
+                            color: home.ink; wrapMode: Text.Wrap; Layout.fillWidth: true
+                            maximumLineCount: 3; elide: Text.ElideRight
+                            Accessible.role: Accessible.AlertMessage
+                        }
+                        Inset.Button {
+                            id: signInShared; objectName: "welcomeSharedSignIn"
+                            text: !home.signedIn ? "Sign in"
+                                : home.newInvitations.length ? (home.newInvitations.length === 1 ? "Review invitation" : "Review invitations")
+                                : "All shared maps" + (home.unreadCount ? " (" + home.unreadCount + " new)" : "")
+                            highlighted: home.newInvitations.length > 0
+                            visible: !home.restoringLogin
+                            Accessible.name: home.signedIn ? text : "Sign in to shared maps"
+                            Accessible.description: home.invitationSummary
+                            focusPolicy: Qt.StrongFocus
+                            Keys.onPressed: function(event) { home.navigate(event, signInShared, "shared") }
+                            onClicked: home.host.openShareDialog()
                         }
                         Repeater {
                             id: sharedRows
                             model: home.sharedMaps.length
-                            delegate: Button {
+                            delegate: Inset.Button {
                                 id: sharedRow
                                 required property int index
                                 readonly property var map: home.sharedMaps[index]
                                 objectName: "welcomeSharedMap" + index
                                 Layout.fillWidth: true; focusPolicy: Qt.StrongFocus; hoverEnabled: true
-                                enabled: !home.host.sharingCoordinator || !home.host.sharingCoordinator.reconnecting
+                                enabled: home.signedIn
                                 Accessible.name: "Open shared map " + map.name + (map.owner ? ", shared by " + map.owner : "")
                                 Keys.onPressed: function(event) { home.navigate(event, sharedRow, "shared") }
                                 onActiveFocusChanged: if (activeFocus) home.ensureVisible(sharedRow)
                                 onClicked: home.openShared(map)
-                                background: Rectangle { radius: 6; color: sharedRow.activeFocus || sharedRow.hovered ? home.hoverFill : "transparent"; border.color: sharedRow.activeFocus ? home.ink : "transparent" }
+                                flat: true
+                                implicitHeight: implicitContentHeight + topPadding + bottomPadding
+                                horizontalPadding: 7; verticalPadding: 7
                                 contentItem: RowLayout {
                                     spacing: 10
                                     ColumnLayout {
@@ -360,24 +390,13 @@ FocusScope {
                                         Label { Layout.fillWidth: true; text: sharedRow.map.name; textFormat: Text.PlainText; color: home.ink; font.pixelSize: 12; elide: Text.ElideRight }
                                         Label {
                                             Layout.fillWidth: true
-                                            text: (sharedRow.map.owner ? "From " + sharedRow.map.owner : "Shared map") + (sharedRow.map.role ? " · " + sharedRow.map.role : "") + " · " + new Date(sharedRow.map.lastOpenedUtc).toLocaleDateString()
+                                            text: (sharedRow.map.role === "owner" ? "Owner" : sharedRow.map.owner ? "From " + sharedRow.map.owner : "Shared map") + (sharedRow.map.role && sharedRow.map.role !== "owner" ? " · " + ShareStatus.roleLabel(sharedRow.map.role) : "") + " · " + new Date(sharedRow.map.lastOpenedUtc).toLocaleDateString()
                                             color: home.muted; font.pixelSize: 10; elide: Text.ElideRight
                                         }
                                     }
                                     Label { text: "Open ›"; color: home.muted; font.pixelSize: 10 }
                                 }
-                                padding: 7
                             }
-                        }
-                        Button {
-                            id: signInShared; objectName: "welcomeSharedSignIn"; text: "Sign in to sharing"
-                            visible: !home.host.sharingCoordinator || !home.host.sharingCoordinator.signedIn
-                            Accessible.name: "Open sharing sign-in"; focusPolicy: Qt.StrongFocus
-                            Keys.onPressed: function(event) { home.navigate(event, signInShared, "shared") }
-                            onClicked: home.host.openShareDialog()
-                            background: Rectangle { radius: 6; color: signInShared.hovered || signInShared.activeFocus ? home.hoverFill : "transparent"; border.color: signInShared.activeFocus ? home.ink : home.line }
-                            contentItem: Text { text: signInShared.text; color: home.ink; font.pixelSize: 11; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-                            padding: 9
                         }
                     }
                 }

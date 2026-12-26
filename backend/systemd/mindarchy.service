@@ -8,11 +8,14 @@ Type=simple
 User=mindarchy
 Group=mindarchy
 WorkingDirectory=/opt/mindarchy
+StateDirectory=mindarchy
+StateDirectoryMode=0700
+UMask=0077
 EnvironmentFile=/etc/mindarchy/server.env
 ExecStart=/opt/mindarchy/bin/mindarchy-server
 Restart=on-failure
 RestartSec=3s
-TimeoutStopSec=20s
+TimeoutStopSec=30s
 KillSignal=SIGTERM
 
 NoNewPrivileges=true

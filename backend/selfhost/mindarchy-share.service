@@ -1,0 +1,16 @@
+[Unit]
+Description=Mindarchy Share
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/mindarchy-share
+ExecStart=%h/mindarchy-share/share serve
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=30s
+UMask=0077
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target

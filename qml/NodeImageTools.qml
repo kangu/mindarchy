@@ -1,4 +1,5 @@
 import QtQuick
+import "inset" as Inset
 import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Dialogs
@@ -49,16 +50,16 @@ Item {
             }
         }
     }
-    Menu {
+    Inset.Menu {
         id: imageMenu; objectName: "nodeImageMenu"
-        MenuItem { text: "Preview Image"; onTriggered: tools.preview(tools.targetNode) }
-        MenuItem { text: "Replace Image…"; onTriggered: replaceDialog.open() }
-        MenuItem { text: "Cut Image"; onTriggered: tools.controller.cutImage(tools.targetNode) }
-        MenuItem { text: "Paste Image"; enabled: imageMenu.visible && tools.controller.clipboardHasImage(); onTriggered: tools.controller.pasteImage(tools.targetNode) }
-        MenuItem { text: "Copy Image"; onTriggered: tools.controller.copyImage(tools.targetNode) }
-        MenuItem { text: "Reset Image Size"; onTriggered: tools.controller.resetImageSize(tools.targetNode) }
-        MenuSeparator {}
-        MenuItem { text: "Remove Image"; onTriggered: tools.controller.removeImage(tools.targetNode) }
+        Inset.MenuItem { text: "Preview Image"; onTriggered: tools.preview(tools.targetNode) }
+        Inset.MenuItem { text: "Replace Image…"; enabled: !tools.controller.viewOnly; onTriggered: replaceDialog.open() }
+        Inset.MenuItem { text: "Cut Image"; enabled: !tools.controller.viewOnly; onTriggered: tools.controller.cutImage(tools.targetNode) }
+        Inset.MenuItem { text: "Paste Image"; enabled: !tools.controller.viewOnly && imageMenu.visible && tools.controller.clipboardHasImage(); onTriggered: tools.controller.pasteImage(tools.targetNode) }
+        Inset.MenuItem { text: "Copy Image"; onTriggered: tools.controller.copyImage(tools.targetNode) }
+        Inset.MenuItem { text: "Reset Image Size"; enabled: !tools.controller.viewOnly; onTriggered: tools.controller.resetImageSize(tools.targetNode) }
+        Inset.Separator {}
+        Inset.MenuItem { text: "Remove Image"; enabled: !tools.controller.viewOnly; destructive: true; onTriggered: tools.controller.removeImage(tools.targetNode) }
     }
     FileDialog {
         id: replaceDialog; title: "Replace node image"

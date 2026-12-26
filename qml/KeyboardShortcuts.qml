@@ -1,4 +1,5 @@
 import QtQuick
+import "inset" as Inset
 import QtQuick.Controls
 import QtQuick.Layouts
 import Mindarchy 1.0
@@ -90,7 +91,7 @@ Window {
                 }
             }
         }
-        Button { text: qsTr("Close"); Layout.alignment: Qt.AlignRight; onClicked: shortcuts.close() }
+        Inset.Button { text: qsTr("Close"); Layout.alignment: Qt.AlignRight; onClicked: shortcuts.close() }
     }
     Shortcut { sequence: "Escape"; onActivated: shortcuts.close() }
 }

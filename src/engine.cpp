@@ -187,6 +187,23 @@ bool Engine::restore(const State &s) {
     m_error.clear();
     return rebuild();
 }
+void Engine::setViewOnly(bool value) {
+    if (m_viewOnly == value) return;
+    m_viewOnly = value;
+    if (m_viewFolds.isEmpty()) emit changed();
+    else {
+        m_viewFolds.clear();
+        rebuild();
+    }
+}
+
+// Only local commands require edit access. Loading a document and applying
+// incoming changes must keep working while this device is a viewer.
+bool Engine::beginLocalEdit() {
+    if (m_viewOnly) return false;
+    checkpoint();
+    return true;
+}
 void Engine::checkpoint() {
     rememberEdit();
     ++m_documentRevision;
@@ -238,7 +255,7 @@ QVariantList Engine::outline() const {
         result.append(QVariantMap{{"id", id},
                                   {"text", n.kind=="date" ? QString("Date · ")+Calendar::title(n.calendar) : m_textCache.value(id).plainText},
                                   {"depth", n.depth},
-                                  {"folded", n.folded},
+                                  {"folded", isFolded(n)},
                                   {"hasChildren", !n.children.isEmpty()},
                                   {"task", n.task},
                                   {"checked", n.checked},
@@ -322,7 +339,7 @@ bool Engine::rebuild() {
         if (n.depth > 1)
             m_branchIndices.insert(id, m_branchIndices.value(n.parent));
         m_visible.append(id);
-        if (!n.folded)
+        if (!isFolded(n))
             for (auto it = n.children.crbegin(); it != n.children.crend(); ++it)
                 pending.append(*it);
     }
@@ -388,7 +405,7 @@ bool Engine::rebuild() {
         for (auto it = layoutOrder.crbegin(); it != layoutOrder.crend(); ++it) {
             const auto &n = m_nodes[*it];
             double children = 0;
-            if (m_manual || !n.folded)
+            if (m_manual || !isFolded(n))
                 for (int child : n.children)
                     children += span[child] + gap;
             if (children)
@@ -412,7 +429,7 @@ bool Engine::rebuild() {
             n.rect.moveTopLeft(vertical ? QPointF(cross, along)
                                         : QPointF(along, cross));
             double cursor = start[id];
-            if (m_manual || !n.folded)
+            if (m_manual || !isFolded(n))
                 for (int child : n.children) {
                     start[child] = cursor;
                     cursor += span[child] + gap;
@@ -470,7 +487,7 @@ NodeAppearance Engine::appearance(int id) const {
 void Engine::setLayout(QString value) {
     if (!validLayout(value) || m_layout == value)
         return;
-    checkpoint();
+    if (!beginLocalEdit()) return;
     m_layout = value;
     if (m_layout == "Compact")
         m_manual = false;
@@ -479,7 +496,7 @@ void Engine::setLayout(QString value) {
 void Engine::setSpacing(QString value) {
     if (m_manual || m_layout == "Compact" || !validSpacing(value) || m_spacing == value)
         return;
-    checkpoint();
+    if (!beginLocalEdit()) return;
     m_spacing = value;
     rebuild();
 }
@@ -487,14 +504,14 @@ QStringList Engine::branchStyles() const { return MapDrawing::branchStyles(); }
 void Engine::setBranchStyle(QString value) {
     if (!validBranch(value) || m_branchStyle == value)
         return;
-    checkpoint();
+    if (!beginLocalEdit()) return;
     m_branchStyle = value;
     emit changed();
 }
 void Engine::setManual(bool value) {
     if (m_layout == "Compact" || m_manual == value)
         return;
-    checkpoint();
+    if (!beginLocalEdit()) return;
     m_manual = value;
     rebuild();
 }
@@ -505,7 +522,7 @@ void Engine::setThemeId(QString value) {
         fail("Unknown theme ID: " + value);
         return;
     }
-    checkpoint();
+    if (!beginLocalEdit()) return;
     m_themeId = std::move(value);
     rebuild();
 }
@@ -544,7 +561,7 @@ void Engine::add(int parent, int after, QString kind, QString dateView, std::opt
     }
     const auto previousNodes=m_manual ? m_nodes : QHash<int,MapNode>();
     const auto previousVisible=m_visible;
-    if (createCheckpoint) checkpoint();
+    if (createCheckpoint && !beginLocalEdit()) return;
     MapNode n;
     n.id = m_nextId++;
     n.parent = parent;
@@ -666,7 +683,7 @@ void Engine::removeSelected() {
     removing.remove(1);
     if (removing.isEmpty())
         return;
-    checkpoint();
+    if (!beginLocalEdit()) return;
     int fallback = m_nodes.value(m_selected).parent;
     QVector<int> pending(removing.begin(), removing.end());
     while (!pending.isEmpty()) {
@@ -696,7 +713,14 @@ void Engine::removeSelected() {
 void Engine::toggleFold() {
     if (m_nodes.value(m_selected).children.isEmpty())
         return;
-    checkpoint();
+    if (m_viewOnly) {
+        // A reader can inspect a folded branch without editing the shared
+        // document. The sync identity survives incoming node renumbering.
+        m_viewFolds.insert(m_nodes[m_selected].syncId, !selectedFolded());
+        rebuild();
+        return;
+    }
+    if (!beginLocalEdit()) return;
     m_nodes[m_selected].folded = !m_nodes[m_selected].folded;
     rebuild();
 }
@@ -709,7 +733,7 @@ void Engine::toggleChecked() {
     if (!m_nodes.contains(m_selected) || m_nodes.value(m_selected).kind!="text" ||
         m_nodes.value(m_selected).taskChildren>0)
         return;
-    checkpoint();
+    if (!beginLocalEdit()) return;
     auto &n = m_nodes[m_selected];
     n.task = true;
     n.checked = !n.checked;
@@ -737,7 +761,7 @@ bool Engine::setText(int id, QString text) {
     TextMeasure measurement;
     if (!measureText(text, m_nodes[id].task, measurement, m_nodes[id].style.value("width").toDouble(),{},m_nodes[id].depth))
         return fail("Node text is too tall (maximum measured height is 4,096 pixels).");
-    checkpoint();
+    if (!beginLocalEdit()) return false;
     m_textCache.insert(id, measurement);
     m_nodes[id].text = text;
     return rebuild();
@@ -822,7 +846,7 @@ void Engine::setNodeNotes(int id, QString text) {
         fail("Notes exceed 16,384 characters.");
         return;
     }
-    checkpoint();
+    if (!beginLocalEdit()) return;
     m_nodes[id].notes = text;
     emit changed();
 }
@@ -839,7 +863,7 @@ void Engine::navigate(QString direction, bool extend) {
     if (direction == backward)
         target = current.parent;
     else if (direction == forward && !current.children.isEmpty()) {
-        if (current.folded)
+        if (isFolded(current))
             return;
         target = current.children.first();
     } else if (m_layout == "Compact" && (direction == "up" || direction == "down")) {
@@ -873,7 +897,7 @@ void Engine::navigate(QString direction, bool extend) {
         select(target, extend);
 }
 void Engine::undo() {
-    if (m_undo.isEmpty())
+    if (!canUndo())
         return;
     const auto error=structureError(m_undo.last().nodes,m_undo.last().connections);
     if(!error.isEmpty()) { fail("Undo cancelled: "+error); return; }
@@ -883,7 +907,7 @@ void Engine::undo() {
     restore(s);
 }
 void Engine::redo() {
-    if (m_redo.isEmpty())
+    if (!canRedo())
         return;
     const auto error=structureError(m_redo.last().nodes,m_redo.last().connections);
     if(!error.isEmpty()) { fail("Redo cancelled: "+error); return; }
@@ -897,7 +921,7 @@ void Engine::loadFixture(int count) {
         fail("Fixture size must be between 1 and 10,000.");
         return;
     }
-    checkpoint();
+    if (!beginLocalEdit()) return;
     m_nodes.clear();
     m_connections.clear();
     m_textCache.clear();
@@ -942,7 +966,7 @@ void Engine::moveNode(int id, int parent, int beforeId) {
         for (int c : m_nodes[entry.first].children)
             pending.append({c, entry.second + 1});
     }
-    checkpoint();
+    if (!beginLocalEdit()) return;
     m_nodes[m_nodes[id].parent].children.removeAll(id);
     auto &children = m_nodes[parent].children;
     int index = children.indexOf(beforeId);
@@ -1052,7 +1076,8 @@ bool Engine::moveBranches(const QSet<int> &selection,int parent,int beforeId,QPo
         }
     }
     if(candidate.documentBytes(m_documentPath)==documentBytes()) return false;
-    checkpoint(); return restore(candidate.state());
+    if (!beginLocalEdit()) return false;
+    return restore(candidate.state());
 }
 void Engine::moveManual(int id, double dx, double dy) {
     // Offsets belong to the parent's local growth direction. Pointer movement
@@ -1067,7 +1092,7 @@ void Engine::moveManual(int id, double dx, double dy) {
     QPointF next = m_nodes[id].manualOffset + QPointF(dx, dy);
     if (std::abs(next.x()) > 1e6 || std::abs(next.y()) > 1e6)
         return;
-    checkpoint();
+    if (!beginLocalEdit()) return;
     m_nodes[id].manualOffset = next;
     rebuild();
 }
@@ -1185,7 +1210,10 @@ bool Engine::applyHandoffEvent(const mindarchy::HandoffEvent &event, QString *er
     if (m_manual)
         for (auto it = m_nodes.cbegin(); it != m_nodes.cend(); ++it)
             previousRects.insert(it.key(), it->rect);
-    checkpoint();
+    if (!beginLocalEdit()) {
+        if (error) *error = QStringLiteral("This map is view only.");
+        return false;
+    }
     auto addNode = [this](int parent, const QString &text, const QString &notes = QString()) {
         MapNode node;
         node.id = m_nextId++;
@@ -1395,7 +1423,22 @@ bool Engine::hasUnsavedChanges() const {
     return edited();
 }
 QString Engine::documentName() const {
-    return m_documentPath.isEmpty() ? QStringLiteral("New mindmap") : QFileInfo(m_documentPath).completeBaseName();
+    if (!m_documentPath.isEmpty()) return QFileInfo(m_documentPath).completeBaseName();
+    return m_sharedDocumentName.isEmpty() ? QStringLiteral("New mindmap") : m_sharedDocumentName;
+}
+void Engine::setSharedDocumentName(const QString &name) {
+    if (m_sharedDocumentName == name) return;
+    m_sharedDocumentName = name;
+    if (m_documentPath.isEmpty()) emit documentNameChanged();
+}
+void Engine::acknowledgeSharedSave() {
+    // A durable receipt can confirm bytes we already display, including
+    // when applyRemoteDocumentBytes had no reason to rebuild the map.
+    if (!m_documentPath.isEmpty() || !edited()) return;
+    m_savedBytes = documentBytes();
+    m_checkedRevision = m_documentRevision;
+    m_edited = false;
+    emit changed();
 }
 bool Engine::edited() const {
     // Selection/hover notifications do not serialize the map again.
@@ -1417,6 +1460,7 @@ bool Engine::save(QString path) {
     m_savedBytes = bytes;
     m_checkedRevision = ~quint64(0);
     m_documentPath = localPath(path);
+    emit documentNameChanged();
     m_error.clear();
     emit changed();
     RecentDocuments(m_recentDirectory).record(m_documentPath);
@@ -1672,6 +1716,7 @@ bool Engine::loadDocumentBytes(const QByteArray &bytes, const QString &path) {
     m_selection = {1};
     if(!rebuild()) return false;
     m_documentPath = localPath(path);
+    emit documentNameChanged();
     m_savedBytes = documentBytes();
     m_checkedRevision = ~quint64(0);
     emit changed();
@@ -1692,7 +1737,7 @@ void Engine::connectSelection() {
         fail("Maximum relationship count reached.");
         return;
     }
-    checkpoint();
+    if (!beginLocalEdit()) return;
     m_connections.append(edge);
     emit changed();
 }
@@ -1784,7 +1829,8 @@ bool Engine::applyNodeStyle(QVariantMap patch) {
     }
     bool different=false; for(int id:m_selection) different |= next[id].style!=m_nodes[id].style || next[id].text!=m_nodes[id].text;
     if(!different) return true;
-    checkpoint(); m_nodes=next; rebuild(); return true;
+    if (!beginLocalEdit()) return false;
+    m_nodes=next; rebuild(); return true;
 }
 void Engine::resetNodeStyle() {
     if(m_selection.isEmpty()) return;
@@ -1798,13 +1844,15 @@ void Engine::resetNodeStyle() {
             fail("Reset would exceed the title size limit."); return;
         }
     }
-    checkpoint(); m_nodes=next; rebuild();
+    if (!beginLocalEdit()) return;
+    m_nodes=next; rebuild();
 }
 
 void Engine::resetBranchWidth() {
     bool changed=false; for(int id:m_selection) changed |= m_nodes[id].style.contains("branchWidth");
     if(!changed) return;
-    checkpoint(); for(int id:m_selection) m_nodes[id].style.remove("branchWidth"); rebuild();
+    if (!beginLocalEdit()) return;
+    for(int id:m_selection) m_nodes[id].style.remove("branchWidth"); rebuild();
 }
 
 QHash<int,QRectF> Engine::manualGeometry(int movingId,QPointF delta) const {
@@ -1847,7 +1895,7 @@ bool Engine::applyThemeRecipe(QString id) {
         return fail("Invalid theme layout recipe.");
     if(m_themeId==id && m_layout==layout && m_spacing==spacing && m_branchStyle==branch && !m_manual)
         return true;
-    checkpoint();
+    if (!beginLocalEdit()) return false;
     m_themeId=id; m_layout=layout; m_spacing=spacing; m_branchStyle=branch; m_manual=false;
     rebuild();
     return true;
@@ -1877,7 +1925,7 @@ bool Engine::setNodeKind(int id, QString kind) {
         }
         if(!needsCascade) return true;
     }
-    checkpoint();
+    if (!beginLocalEdit()) return false;
     const bool cascade=task || (kind=="text" && m_nodes[id].task);
     if(cascade) {
         QVector<int> pending=m_nodes[id].children;
@@ -1906,7 +1954,8 @@ bool Engine::configureDateNode(int id, QString view, QString anchor) {
         return fail("Choose a valid calendar date (YYYY-MM-DD) and week or month.");
     auto &c=m_nodes[id].calendar;
     if(c.view==view && c.anchor==date) return true;
-    checkpoint(); m_nodes[id].calendar.view=view; m_nodes[id].calendar.anchor=date; rebuild(); return true;
+    if (!beginLocalEdit()) return false;
+    m_nodes[id].calendar.view=view; m_nodes[id].calendar.anchor=date; rebuild(); return true;
 }
 bool Engine::shiftDateNode(int id, int direction) {
     if(!m_nodes.contains(id) || m_nodes[id].kind!="date" || (direction!=-1 && direction!=1)) return false;
@@ -1924,7 +1973,7 @@ bool Engine::setDateEntry(int id,QString date,QString text) {
     if(previous==text) return true;
     if(!text.isEmpty() && !m_nodes[id].calendar.entries.contains(date) && m_nodes[id].calendar.entries.size()>=3660)
         return fail("A Date node supports up to 3,660 entries.");
-    checkpoint();
+    if (!beginLocalEdit()) return false;
     if(text.isEmpty()) m_nodes[id].calendar.entries.remove(date);
     else m_nodes[id].calendar.entries.insert(date,text);
     rebuild(); return true;
@@ -1945,7 +1994,7 @@ bool Engine::addMeetingTemplate() {
     int depth=0;
     for(int p=parent;m_nodes[p].parent>=0;p=m_nodes[p].parent) ++depth;
     if(depth+3>MaxDepth) return fail("The meeting template would exceed maximum tree depth.");
-    checkpoint();
+    if (!beginLocalEdit()) return false;
     MapNode meeting; meeting.id=m_nextId++; meeting.parent=parent; meeting.text="Meeting Notes";
     meeting.meeting={{"date",QDate::currentDate().toString(Qt::ISODate)},{"time",""},{"attendees",""}};
     int note=0;
@@ -1971,7 +2020,8 @@ bool Engine::updateNodeMeeting(int id,QString date,QString time,QString attendee
         return fail("Use YYYY-MM-DD, optional HH:mm, and up to 4,096 characters for attendees.");
     const QVariantMap details{{"date",date},{"time",time},{"attendees",attendees}};
     if(m_nodes[id].meeting==details) return true;
-    checkpoint(); m_nodes[id].meeting=details; rebuild(); return true;
+    if (!beginLocalEdit()) return false;
+    m_nodes[id].meeting=details; rebuild(); return true;
 }
 
 
@@ -2018,7 +2068,7 @@ bool Engine::addNodeTemplate(QString templateId, QString weekDate) {
     for(int p=m_selected;m_nodes[p].parent>=0;p=m_nodes[p].parent) ++depth;
     if(depth+3>MaxDepth) return fail("The weekly task list would exceed maximum tree depth.");
     const auto monday=date.addDays(1-date.dayOfWeek());
-    checkpoint();
+    if (!beginLocalEdit()) return false;
     const int parent=m_selected;
     MapNode week; week.id=m_nextId++; week.parent=parent; week.task=true;
     week.text=QString("Week %1 · %2 – %3").arg(monday.weekNumber())
@@ -2055,9 +2105,15 @@ QVariantList Engine::searchNodes(QString query) const {
 bool Engine::revealSearchNode(int id) {
     if(!m_nodes.contains(id)) return false;
     QVector<int> folded;
-    for(int p=m_nodes[id].parent;p>=0;p=m_nodes[p].parent) if(m_nodes[p].folded) folded.append(p);
+    for(int p=m_nodes[id].parent;p>=0;p=m_nodes[p].parent) if(isFolded(m_nodes[p])) folded.append(p);
     if(!folded.isEmpty()) {
-        checkpoint(); for(int p:folded) m_nodes[p].folded=false; rebuild();
+        if (m_viewOnly) {
+            for (int p : folded) m_viewFolds.insert(m_nodes[p].syncId, false);
+        } else {
+            if (!beginLocalEdit()) return false;
+            for (int p : folded) m_nodes[p].folded = false;
+        }
+        rebuild();
     }
     select(id); return true;
 }
@@ -2149,7 +2205,7 @@ bool Engine::pasteBranchData(const QByteArray &bytes) {
     if(candidate.size()>20*1024*1024) return fail("Pasting would exceed the document size limit.");
     Engine validated(nullptr,InitialContent::Blank);
     if(!validated.loadDocumentBytes(candidate,m_documentPath)) return fail(validated.error());
-    checkpoint();
+    if (!beginLocalEdit()) return false;
     m_nodes=validated.m_nodes; m_connections=validated.m_connections; m_nextId=validated.m_nextId;
     m_textCache.clear(); m_selection.clear(); for(int id:roots) m_selection.insert(remap[id]);
     m_selected=remap[roots.first()]; if(!rebuild()) return false;
@@ -2224,13 +2280,14 @@ bool Engine::setResource(int node, int index, QString kind, QString name, QStrin
     QVariantMap resource{{"kind",kind},{"name",name},{"target",target}};
     if(!NodeResources::valid(resource)) return fail("Enter an HTTP(S) web address or a valid file path.");
     if(index>=0 && items[index].toMap()==resource) return true;
-    checkpoint();
+    if (!beginLocalEdit()) return false;
     if(index<0) m_nodes[node].resources.append(resource); else m_nodes[node].resources[index]=resource;
     m_error.clear(); rebuild(); return true;
 }
 bool Engine::removeResource(int node,int index) {
     if(!m_nodes.contains(node) || index<0 || index>=m_nodes[node].resources.size()) return false;
-    checkpoint(); m_nodes[node].resources.removeAt(index); m_error.clear(); rebuild(); return true;
+    if (!beginLocalEdit()) return false;
+    m_nodes[node].resources.removeAt(index); m_error.clear(); rebuild(); return true;
 }
 bool Engine::openResource(int node,int index) {
     if(!m_nodes.contains(node) || index<0 || index>=m_nodes[node].resources.size()) return false;
@@ -2258,31 +2315,31 @@ void Engine::cycleApplicationWindow(int direction) {
     activateApplicationWindow(windows[next].toMap()["pid"].toLongLong());
 }
 
-QVariantList Engine::recentDocuments() const { return RecentDocuments(m_recentDirectory).list(); }
-QVariantList Engine::recentMaps() const {
-    struct RecentMap { QVariantMap item; QFileInfo file; QDateTime modified; };
-    QList<RecentMap> maps;
-    for (const auto &entry : recentDocuments()) {
-        const auto item = entry.toMap();
+QVariantList Engine::recentDocuments() const {
+    auto entries = RecentDocuments(m_recentDirectory).list();
+    for (auto &entry : entries) {
+        auto item = entry.toMap();
         const QFileInfo file(item["path"].toString());
-        maps.append({item, file, file.lastModified()});
+        const auto modified = file.lastModified();
+        const auto encoded = file.absoluteFilePath().toUtf8().toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals);
+        item.insert("thumbnail", QString("image://recent/%1/%2-%3").arg(QString::fromLatin1(encoded)).arg(modified.toMSecsSinceEpoch()).arg(file.size()));
+        item.insert("folder", QDir::toNativeSeparators(file.absolutePath()));
+        item.insert("modifiedAt", modified);
+        item.insert("modified", modified.toString("d MMM yyyy"));
+        entry = item;
     }
-    // Sort the entire history before choosing the six welcome cards. Keep
-    // history order for equal timestamps and place unavailable files last.
-    std::stable_sort(maps.begin(), maps.end(), [](const RecentMap &a, const RecentMap &b) {
-        const bool availableA = a.item["available"].toBool();
-        const bool availableB = b.item["available"].toBool();
-        if (availableA != availableB) return availableA;
-        return availableA && a.modified > b.modified;
+    return entries;
+}
+QVariantList Engine::recentMaps() const {
+    // Only the welcome cards sort by modification time. Menus keep history order.
+    auto maps = recentDocuments();
+    std::stable_sort(maps.begin(), maps.end(), [](const QVariant &a, const QVariant &b) {
+        const auto left = a.toMap(), right = b.toMap();
+        const bool available = left["available"].toBool();
+        if (available != right["available"].toBool()) return available;
+        return available && left["modifiedAt"].toDateTime() > right["modifiedAt"].toDateTime();
     });
-    QVariantList result;
-    for(const auto &entry:maps.mid(0,6)) {
-        auto item=entry.item; const auto &file=entry.file;
-        const auto encoded=file.absoluteFilePath().toUtf8().toBase64(QByteArray::Base64UrlEncoding|QByteArray::OmitTrailingEquals);
-        item.insert("thumbnail",QString("image://recent/%1/%2-%3").arg(QString::fromLatin1(encoded)).arg(file.lastModified().toMSecsSinceEpoch()).arg(file.size()));
-        item.insert("modified",file.lastModified().toString("d MMM yyyy")); result.append(item);
-    }
-    return result;
+    return maps.mid(0, 6);
 }
 void Engine::clearRecentDocuments() { RecentDocuments(m_recentDirectory).clear(); }
 bool Engine::requestOpenDocument(QString path) {
@@ -2315,17 +2372,20 @@ bool Engine::setImage(int id,const NodeImage &image,bool preservePlacement) {
     if(documentBytes().size()+validated.data.size()*4/3-m_nodes[id].image.data.size()*4/3>20*1024*1024-1024)
         return fail("Adding this image would exceed the 20 MB document limit.");
     if(preservePlacement && hasImage(id)) validated.placement=m_nodes[id].image.placement;
-    checkpoint(); m_nodes[id].image=validated; rebuild(); return true;
+    if (!beginLocalEdit()) return false;
+    m_nodes[id].image=validated; rebuild(); return true;
 }
 bool Engine::resizeImage(int id,double width) {
     if(!m_nodes.contains(id) || m_nodes[id].image.empty() || !std::isfinite(width)) return false;
     const auto next=m_nodes[id].image.boundedWidth(width);
     if(qFuzzyCompare(next,m_nodes[id].image.width)) return false;
-    checkpoint(); m_nodes[id].image.width=next; rebuild(); return true;
+    if (!beginLocalEdit()) return false;
+    m_nodes[id].image.width=next; rebuild(); return true;
 }
 bool Engine::removeImage(int id) {
     if(!m_nodes.contains(id) || m_nodes[id].image.empty()) return false;
-    checkpoint(); m_nodes[id].image={}; rebuild(); return true;
+    if (!beginLocalEdit()) return false;
+    m_nodes[id].image={}; rebuild(); return true;
 }
 void Engine::copyImage(int id) {
     if(!hasImage(id)) return;
@@ -2337,7 +2397,8 @@ void Engine::copyImage(int id) {
 
 bool Engine::setImagePlacement(int id,QString placement) {
     if(!hasImage(id) || !NodeImage::validPlacement(placement) || m_nodes[id].image.placement==placement) return false;
-    checkpoint(); m_nodes[id].image.placement=placement; rebuild(); return true;
+    if (!beginLocalEdit()) return false;
+    m_nodes[id].image.placement=placement; rebuild(); return true;
 }
 
 bool Engine::clipboardHasImage() const {
@@ -2345,7 +2406,7 @@ bool Engine::clipboardHasImage() const {
     return mime && (mime->hasFormat("application/x-mindarchy-image+json") || mime->hasImage());
 }
 bool Engine::cutImage(int id) {
-    if(!hasImage(id)) return false;
+    if(m_viewOnly || !hasImage(id)) return false;
     copyImage(id); return removeImage(id);
 }
 bool Engine::pasteImage(int id) {

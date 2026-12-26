@@ -335,6 +335,7 @@ void MindCanvas::documentChanged() {
     if(!m_dateHoverText.isEmpty()) { m_dateHoverText.clear(); emit interactionChanged(); }
     if (!m_engine)
         return;
+    if (m_engine->viewOnly() && editing()) endEdit();
     if (focusActive()) {
         if (!m_engine->nodes().contains(m_focusRoot)) exitFocus();
         else { updateFocusIds(); emit focusChanged(); }
@@ -581,7 +582,7 @@ void MindCanvas::refresh() {
             trunk = cached.geometry;
             trunkKey = cached.key;
         }
-        m_draw.append({id, r, color, appearance, selected.contains(id) || m_marqueeHits.contains(id), n.folded, taskOpacity > 0, n.checked,
+        m_draw.append({id, r, color, appearance, selected.contains(id) || m_marqueeHits.contains(id), m_engine->isFolded(n), taskOpacity > 0, n.checked,
             m_engine->manual() && m_engine->layout()=="Horizontal" && r.center().x()<displayRect(1).center().x(), !focusIncludes(id), taskOpacity, n.taskChildren>0 ? qreal(n.completedTaskChildren)/n.taskChildren : -1, trunk, trunkKey});
         if ((m_zoom < .28 || editingId() == id) && n.image.empty())
             continue;
@@ -1128,6 +1129,7 @@ void MindCanvas::setEditing(bool value) {
         endEdit();
 }
 void MindCanvas::beginEdit(int id) {
+    if (!m_engine || m_engine->viewOnly()) return;
     stopFocusAnimation();
     if (editing()) {
         if (m_editingId == id)
@@ -1210,7 +1212,7 @@ int MindCanvas::hit(QPointF p, bool excludeDrag) const {
     return -1;
 }
 int MindCanvas::taskHit(QPointF screen) const {
-    if (!m_engine || m_zoom <= .28)
+    if (!m_engine || m_engine->viewOnly() || m_zoom <= .28)
         return -1;
     const QPointF world = mapToWorld(screen);
     for (auto it = m_draw.crbegin(); it != m_draw.crend(); ++it) {
@@ -1256,7 +1258,7 @@ QColor MindCanvas::creationHandleColor() const {
 QRectF MindCanvas::creationHandleRect() const {
     if(m_imageResizeHandle>=0) return {};
     const int id=m_creatingParent>=0 ? m_creatingParent : m_hovered;
-    if(!m_engine || !m_target.contains(id) || m_dragging || m_panning || m_marquee) return {};
+    if(!m_engine || m_engine->viewOnly() || !m_target.contains(id) || m_dragging || m_panning || m_marquee) return {};
     if(m_creatingParent>=0 && m_creationDragged)
         return {mapFromWorld(m_creationEnd)-QPointF(12,12),QSizeF(24,24)};
     const auto anchor=creationAnchor(id);
@@ -1484,7 +1486,7 @@ void MindCanvas::mouseMoveEvent(QMouseEvent *e) {
         m_pan += p - m_last;
         refreshView();
     } else if (m_pressedId >= 0) {
-        if (!m_dragging &&
+        if (!m_engine->viewOnly() && !m_dragging &&
             QLineF(m_press, p).length() >= QGuiApplication::styleHints()->startDragDistance()) {
             m_dragging = true;
             m_animating = false;
@@ -1607,7 +1609,7 @@ void MindCanvas::mouseDoubleClickEvent(QMouseEvent *e) {
     e->accept();
 }
 void MindCanvas::editDateEntry(int id,QString date) {
-    if(!m_engine || !m_engine->nodes().contains(id) || m_engine->nodes().value(id).kind!="date" ||
+    if(!m_engine || m_engine->viewOnly() || !m_engine->nodes().contains(id) || m_engine->nodes().value(id).kind!="date" ||
        !QDate::fromString(date,Qt::ISODate).isValid()) return;
     m_dateHoverText.clear(); emit interactionChanged();
     emit dateEditRequested(id,date,m_engine->dateEntry(id,date));
@@ -1719,7 +1721,7 @@ void MindCanvas::keyPressEvent(QKeyEvent *e) {
     else if (!cmd && alt && e->key()==Qt::Key_T) m_engine->toggleTask();
     else if (cmd && e->key() == Qt::Key_C && !shift) {
         if(m_imageSelected>=0) m_engine->copyImage(m_imageSelected); else m_engine->copyBranches();
-    } else if(cmd && e->key()==Qt::Key_X && !shift && m_imageSelected>=0) m_engine->cutImage(m_imageSelected);
+    } else if(!m_engine->viewOnly() && cmd && e->key()==Qt::Key_X && !shift && m_imageSelected>=0) m_engine->cutImage(m_imageSelected);
     else if (cmd && e->key() == Qt::Key_V && !shift) {
         if(m_engine->clipboardHasImage()) {
             if(m_engine->selectedIds().size()==1 && m_engine->pasteImage(m_engine->selectedId())) {

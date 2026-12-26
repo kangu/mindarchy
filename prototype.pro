@@ -1,6 +1,6 @@
 QT += core gui qml quick quickcontrols2 network sql websockets
 CONFIG += c++20
-isEmpty(MINDMAP_VERSION): MINDMAP_VERSION = 0.1.15
+isEmpty(MINDMAP_VERSION): MINDMAP_VERSION = 0.1.16
 DEFINES += MINDMAP_VERSION=\\\"$$MINDMAP_VERSION\\\"
 TARGET = mindarchy
 INCLUDEPATH += src src/collaboration

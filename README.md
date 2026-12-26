@@ -2,7 +2,7 @@
 
 [![Built for Omarchy: App](https://raw.githubusercontent.com/tcballard/omarchy-badges/75975e5b5bf75e7ede3764bcd2950046f7abfe2c/badges/v1/omarchy-app.svg)](https://github.com/tcballard/omarchy-badges)
 
-**Mind mapping, at home on Omarchy. Runs on any other platform. **
+**Mind mapping, at home on Omarchy. Also available for macOS and Windows.**
 
 **Website:** [mindarchy.xyz](https://mindarchy.xyz)
 
@@ -16,16 +16,16 @@ Mindarchy is under active development. Platform builds and individual features c
 
 ## Install the Omarchy binary
 
-If you already have Mindarchy 0.1.13 or 0.1.14, open a map and choose **Help → Check for Updates… → Download and Install** from the application menu.
+If you already have Mindarchy 0.1.13 or later, open a map and choose **Help → Check for Updates… → Download and Install** from the application menu.
 
-On x86_64 or ARM64 (aarch64) Omarchy with Qt 6.12 or newer available from your system repositories, run this in Bash to install Mindarchy 0.1.15. It downloads the package for your machine, checks its SHA-256, and lets pacman install the application and its runtime dependencies.
+On x86_64 or ARM64 (aarch64) Omarchy with Qt 6.12 or newer available from your system repositories, run this in Bash to install Mindarchy 0.1.16. It downloads the package for your machine, checks its SHA-256, and lets pacman install the application and its runtime dependencies.
 
 ```bash
 (
   set -eu
   cd "$(mktemp -d)"
-  package="mindarchy-0.1.15-1-$(uname -m).pkg.tar.zst"
-  release=https://github.com/kangu/mindarchy/releases/download/v0.1.15
+  package="mindarchy-0.1.16-1-$(uname -m).pkg.tar.zst"
+  release=https://github.com/kangu/mindarchy/releases/download/v0.1.16
   curl -fLO "$release/$package"
   curl -fLO "$release/SHA256SUMS"
   sha256sum --check --ignore-missing SHA256SUMS
@@ -33,7 +33,7 @@ On x86_64 or ARM64 (aarch64) Omarchy with Qt 6.12 or newer available from your s
 )
 ```
 
-Run `mindarchy --version` to verify the installation. Open **Mindarchy** from the application launcher or run `mindarchy` in a terminal. See [GitHub Releases](https://github.com/kangu/mindarchy/releases) for other versions and platforms.
+Run `mindarchy --version` to verify the installation. Open **Mindarchy** from the application launcher or run `mindarchy` in a terminal. See [GitHub Releases](https://github.com/kangu/mindarchy/releases) for other versions and platforms. To run your own collaboration service, [set up Mindarchy Share](#host-your-own-sharing-server).
 
 ## What you can do
 
@@ -67,6 +67,8 @@ After installing Mindarchy, create a blank map or open the [welcome map](example
 3. Add notes, tasks, dates, images, or links using the inspector.
 4. Arrange the branches, connect related ideas, and fold details when you want an overview.
 5. Save your map as an `.omm` document.
+
+Use **File → Open Recent** in the toolbar to reopen one of the last 15 local maps. Each entry shows a preview and its folder. Missing files stay visible but disabled. **Clear Menu** clears the history from both File menus and the welcome screen without deleting any files.
 
 Select **Help → Keyboard Shortcuts** for the full reference. On Omarchy, the application menu is in the header. On Windows, press **Alt** to reveal the menu bar.
 
@@ -106,7 +108,43 @@ mindarchy --render-preview Project.omm --preview-output Project.png
 
 This command assumes the executable is on your PATH. For an uninstalled build, use its executable path instead.
 
-Mindarchy documents are its own format. Direct import of other applications' proprietary mind-map files is not currently supported. Indented text and Markdown lists can be pasted into a map. Cloud synchronization and real-time collaboration are not included.
+Mindarchy saves maps in its own `.omm` format. You can paste indented text and Markdown lists into a map. Direct import of other applications' proprietary mind-map files is not currently supported.
+
+## Sharing a map
+
+Maps stay on your device until you share them. Choose **Share**, sign in, enter a username and pick **Can edit** or **Can view**. **Share and invite** uploads the map and creates the invitation. The other person must have signed in to the same server at least once.
+
+If the recipient is offline, Mindarchy delivers the invitation the next time they sign in or reconnect. From Welcome, choose **Review invitation**, check the sender and permission, then choose **Accept**. Invitations stay in **Shared maps** for seven days. **Copy code** is available as a fallback. See [sharing controls](docs/controls.md#sharing) for permissions, sync status and server settings.
+
+## Host your own sharing server
+
+**Mindarchy Share** is an optional, standalone Linux server. Both editions give people the same sign-in, offline invitations, viewer and editor roles, presence and live editing. Only the server administrator chooses the database.
+
+Download the archive and checksum for your server's CPU. Each archive contains both options.
+
+| Server CPU (`uname -m`) | Download | Checksum |
+|---|---|---|
+| `x86_64` | [Linux x86-64](https://github.com/kangu/mindarchy/releases/download/v0.1.16/mindarchy-share-linux-amd64.tar.gz) | [SHA-256](https://github.com/kangu/mindarchy/releases/download/v0.1.16/mindarchy-share-linux-amd64.tar.gz.sha256) |
+| `aarch64` or `arm64` | [Linux ARM64](https://github.com/kangu/mindarchy/releases/download/v0.1.16/mindarchy-share-linux-arm64.tar.gz) | [SHA-256](https://github.com/kangu/mindarchy/releases/download/v0.1.16/mindarchy-share-linux-arm64.tar.gz.sha256) |
+
+[Verify and unpack the archive](backend/selfhost/README.md#1-unpack-on-your-server), then run **one** setup command from the extracted `mindarchy-share` directory.
+
+| Edition | Setup command | Storage |
+|---|---|---|
+| **Lite** | `./share setup lite` | Embedded SQLite on a local disk. No separate database service. |
+| **Full** | `./share setup full` | Private CouchDB managed by Docker Compose. You can also [use an existing CouchDB](backend/selfhost/README.md#use-an-existing-couchdb). |
+
+Create a separate account for each person and start the server.
+
+```sh
+./share add-user alice
+./share add-user bob
+./share serve
+```
+
+The server listens on `127.0.0.1:8080`. Follow the [self-hosting guide](backend/selfhost/README.md) to enable HTTPS and WebSockets, run at boot, and back up your data. In Mindarchy, choose **Share → Change server… → Custom address…** and enter your HTTPS address. Everyone should sign in once before you send invitations.
+
+To [build the standalone packages](backend/README.md#make-a-distributable-package) from this repository, run `python3 backend/package.py`. The archives and checksums are written to `dist/share-server/`.
 
 ## Build from source
 
