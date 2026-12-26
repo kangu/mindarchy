@@ -239,13 +239,7 @@ Pass `--qt /path/to/Qt` when configuring a fresh build, or `--build-dir build` t
 
 ## Build installers
 
-The repository includes packaging tools for each desktop platform. These build artifacts locally; they do not publish a release.
-
-To upload completed installers to GitHub, use [release-github.py](scripts/release-github.py). It creates a draft release with download links and checksums, verifies the uploaded files, and publishes when `--publish` is supplied. See the [GitHub release guide](docs/github-release.md) for setup, platform selection, and examples.
-
-```sh
-python3 scripts/release-github.py --version 0.1.4 --dry-run
-```
+Use the platform tools to build installers locally.
 
 | Platform | Tool | Output |
 | --- | --- | --- |
