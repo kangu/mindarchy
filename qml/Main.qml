@@ -91,6 +91,15 @@ ApplicationWindow {
             desktopApplication.dismissWelcomeWindow(documentTabId)
     }
     function openShareDialog() { if (activeWorkspace && activeWorkspace.openShareDialog) activeWorkspace.openShareDialog() }
+    readonly property var systemUpdater: typeof omarchyUpdates !== "undefined" ? omarchyUpdates : null
+    readonly property string packageUpdate: systemUpdater ? systemUpdater.version : ""
+    readonly property bool packageUpdateOpen: !!packagePrompt.item && packagePrompt.item.visible
+    function showPackageUpdate() { if (packagePrompt.item) packagePrompt.item.open() }
+    Loader {
+        id: packagePrompt
+        active: window.packageUpdate.length > 0
+        sourceComponent: OmarchyUpdateDialog { parent: window.Overlay.overlay; updates: window.systemUpdater }
+    }
     Binding { target: window.activeWorkspace; property: "visible"; value: false; when: window.welcomeVisible && window.activeWorkspace !== null }
     Binding { target: window.activeWorkspace; property: "enabled"; value: false; when: window.welcomeVisible && window.activeWorkspace !== null }
     Loader {
@@ -117,7 +126,7 @@ ApplicationWindow {
     property bool allowClose: false
     readonly property bool documentEdited: activeWorkspace ? activeWorkspace.documentEdited : false
     readonly property bool quitPending: activeWorkspace ? activeWorkspace.quitPending : false
-    readonly property bool modalInteraction: activeWorkspace ? activeWorkspace.modalInteraction : false
+    readonly property bool modalInteraction: packageUpdateOpen || (activeWorkspace ? activeWorkspace.modalInteraction : false)
     readonly property color ink: ShellTheme.colors["#e0e9ee"] || "#e0e9ee"
     readonly property color muted: ShellTheme.colors["#81939f"] || "#81939f"
     signal tabMoveRequested(double documentId, int targetIndex)

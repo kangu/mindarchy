@@ -8,7 +8,11 @@
 #include "recentpreview.h"
 #include "sharecoordinator.h"
 #include "handoff/handoffserver.h"
+#ifdef MINDARCHY_OMARCHY_UPDATES
+#include "omarchyupdates.h"
+#else
 #include "updater.h"
+#endif
 #include <QQmlComponent>
 #include <QQmlContext>
 #include <QLocalSocket>
@@ -190,7 +194,9 @@ public:
             case DocumentSession::QuitAction::Confirm: session->voteToQuit(recovery->prepareQuit()); break;
             case DocumentSession::QuitAction::Cancel:
                 application->m_quitting=false;
+#ifndef MINDARCHY_OMARCHY_UPDATES
                 if (application->m_updater) application->m_updater->cancelInstall();
+#endif
                 QMetaObject::invokeMethod(workspace,"abortSessionQuit"); break;
             case DocumentSession::QuitAction::Close: QMetaObject::invokeMethod(workspace,"completeSessionQuit"); break;
             default: break;
@@ -205,11 +211,15 @@ public:
 };
 
 MacApplication::MacApplication(QString directory,QObject *parent) : QObject(parent),m_directory(std::move(directory)) {
+#ifdef MINDARCHY_OMARCHY_UPDATES
+    m_qml.rootContext()->setContextProperty("omarchyUpdates", new OmarchyUpdates(this));
+#else
     m_updater = new AppUpdater(this);
     m_updater->setQuitHandler([this] { return quitForUpdate(); });
     m_qml.rootContext()->setContextProperty(QStringLiteral("appUpdater"), m_updater);
     connect(m_updater, &AppUpdater::interfaceRequested, this, [this] { presentUpdateDialog(); });
     connect(m_updater, &AppUpdater::offerReady, this, [this] { presentUpdateDialog(); });
+#endif
     m_qml.addImageProvider("recent",new RecentPreviewProvider);
     QGuiApplication::setQuitOnLastWindowClosed(false);
     qApp->installEventFilter(this);
@@ -523,6 +533,7 @@ void MacApplication::remove(MacDocumentWindow *document) {
     updateTabs(); saveTabs();
     if(m_quitting && m_documents.empty()) QTimer::singleShot(0,qApp,[] { QCoreApplication::exit(0); });
 }
+#ifndef MINDARCHY_OMARCHY_UPDATES
 bool MacApplication::quitForUpdate() {
     for (auto *document : m_documents) {
         if (document->saveSheet || document->closeSheet || (document->workspace && document->workspace->property("nativeDialogPending").toBool()))
@@ -547,6 +558,7 @@ void MacApplication::presentUpdateDialog() {
         if (auto *workspace = activeWorkspace()) QMetaObject::invokeMethod(workspace, "showUpdateDialog");
     });
 }
+#endif
 bool MacApplication::requestQuit() {
     if(m_documents.empty()) return false;
     if(m_quitting) return true;

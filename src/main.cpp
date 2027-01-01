@@ -22,7 +22,11 @@
 #include "windowplacement.h"
 #include "collaboration/sharesettings.h"
 #include "collaboration/sharecoordinator.h"
+#ifdef MINDARCHY_OMARCHY_UPDATES
+#include "omarchyupdates.h"
+#else
 #include "updater.h"
+#endif
 #include <QCommandLineParser>
 #include <QElapsedTimer>
 #include <QFile>
@@ -196,7 +200,9 @@ int main(int argc, char **argv) {
         app.openFile=[&](QString path) { desktop.openExternal(path); };
         app.requestQuit=[&] { return desktop.requestQuit(); };
         desktop.start(paths,parser.isSet("new"),parser.value("theme"));
+#ifndef MINDARCHY_OMARCHY_UPDATES
         desktop.checkForUpdatesOnStartup();
+#endif
         return app.exec();
     }
     if (parser.isSet("nodes"))
@@ -257,16 +263,23 @@ int main(int argc, char **argv) {
         document.setThemeId(parser.value("theme"));
     }
     ShellTheme shellTheme;
-    AppUpdater updater;
     const bool interactiveLaunch = !parser.isSet("nodes") && !parser.isSet("screenshot") &&
         !parser.isSet("quit-after") && !parser.isSet("render-benchmark");
+#ifndef MINDARCHY_OMARCHY_UPDATES
+    AppUpdater updater;
+#endif
     qmlRegisterSingletonInstance("Mindarchy", 1, 0, "ShellTheme", &shellTheme);
     qmlRegisterUncreatableType<Engine>("Mindarchy", 1, 0, "Engine", "Provided by application");
     qmlRegisterType<MindCanvas>("Mindarchy", 1, 0, "MindCanvas");
     QQmlApplicationEngine qml;
     qml.addImageProvider("recent",new RecentPreviewProvider);
     qml.rootContext()->setContextProperty("engine", &document);
+#ifdef MINDARCHY_OMARCHY_UPDATES
+    if (interactiveLaunch)
+        qml.rootContext()->setContextProperty("omarchyUpdates", new OmarchyUpdates(&qml));
+#else
     qml.rootContext()->setContextProperty("appUpdater", &updater);
+#endif
     ShareCoordinator shareCoordinator(&document);
     qml.rootContext()->setContextProperty("share", &shareCoordinator);
     qml.rootContext()->setContextProperty("deferWindowShow", true);
@@ -343,7 +356,9 @@ int main(int argc, char **argv) {
                 window->raise(); window->requestActivate();
                 QMetaObject::invokeMethod(window, "requestClose", Q_ARG(QVariant, false), Q_ARG(QVariant, true)); break;
             case DocumentSession::QuitAction::Cancel:
+#ifndef MINDARCHY_OMARCHY_UPDATES
                 updater.cancelInstall();
+#endif
                 QMetaObject::invokeMethod(window, "abortSessionQuit"); break;
             case DocumentSession::QuitAction::Close:
                 QMetaObject::invokeMethod(window, "completeSessionQuit"); break;
@@ -352,6 +367,7 @@ int main(int argc, char **argv) {
         });
         sessionPoll.start(150);
     }
+#ifndef MINDARCHY_OMARCHY_UPDATES
     auto presentUpdate = [&] {
         QObject *workspace = window ? window->property("activeWorkspace").value<QObject *>() : nullptr;
         if (workspace) QMetaObject::invokeMethod(workspace, "showUpdateDialog");
@@ -369,6 +385,7 @@ int main(int argc, char **argv) {
         if (!accepted) updater.cancelInstall();
         else if (!session) QCoreApplication::quit();
     });
+#endif
     if(window && !parser.isSet("no-window-state") && !parser.isSet("screenshot") &&
        !parser.isSet("quit-after") && !parser.isSet("render-benchmark")) {
         const QString placementFile=recovery ? session->recoveryPath()+".window.ini" : QString();
@@ -575,6 +592,8 @@ int main(int argc, char **argv) {
     }
     if (parser.isSet("quit-after"))
         QTimer::singleShot(parser.value("quit-after").toInt(), &app, [&app] { app.exit(0); });
+#ifndef MINDARCHY_OMARCHY_UPDATES
     if (interactiveLaunch) updater.checkOnStartup();
+#endif
     return app.exec();
 }

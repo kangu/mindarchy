@@ -45,7 +45,7 @@ FocusScope {
     readonly property bool canMergeWindows: hostWindow.canMergeWindows
     readonly property bool outlineVisible: hostWindow.outlineVisible && width >= 545
     readonly property bool inspectorVisible: hostWindow.inspectorVisible
-    readonly property bool modalInteraction: shareDialog.visible || closeDialog.visible || dateDialog.visible || nodeTemplateDialog.visible || openDialog.visible || saveDialog.visible || imageDialog.visible || updateDialog.opened || quitPending
+    readonly property bool modalInteraction: shareDialog.visible || closeDialog.visible || dateDialog.visible || nodeTemplateDialog.visible || openDialog.visible || saveDialog.visible || imageDialog.visible || updateDialog.opened || hostWindow.packageUpdateOpen || quitPending
     readonly property bool modalTabBlocked: modalInteraction
     function commitForTabSwitch() { return !modalInteraction && commitEditor("") }
     function focusDocument() { canvas.forceActiveFocus() }
@@ -518,11 +518,21 @@ FocusScope {
                                 }
                             }
                         }
+            OmarchyUpdateButton {
+                id: toolbarUpdate
+                objectName: "toolbarUpdate"
+                host: window.hostWindow
+                visible: !window.outlineVisible && host.packageUpdate.length > 0
+                iconOnly: window.width < 1120
+                anchors.right: applicationMenuButton.left
+                anchors.rightMargin: 6
+                anchors.verticalCenter: parent.verticalCenter
+            }
             Flickable {
                 id: toolbarViewport; objectName: "toolbarViewport"
                 anchors.fill: parent
                 anchors.leftMargin: window.integratedMacToolbar && window.hostWindow.visibility !== Window.FullScreen ? 96 : 12
-                anchors.rightMargin: 12 + window.windowsCaptionWidth + (applicationMenuButton.visible ? applicationMenuButton.width + 8 : 0)
+                anchors.rightMargin: 12 + window.windowsCaptionWidth + (applicationMenuButton.visible ? applicationMenuButton.width + 8 : 0) + (toolbarUpdate.visible ? toolbarUpdate.width + 6 : 0)
                 interactive: contentWidth > width
                 contentWidth: toolbarRow.width; contentHeight: height; clip: true
                 flickableDirection: Flickable.HorizontalFlick
@@ -860,6 +870,7 @@ FocusScope {
                 onDoubleClicked: canvas.beginEdit(modelData.id) }
                         }
                     }
+                    OmarchyUpdateButton { objectName: "outlineUpdate"; host: window.hostWindow; Layout.fillWidth: true }
                     Rule {}
                     Label { text: "Tab to grow a branch.\nReturn to add a sibling."; color: window.muted; font.pixelSize: 11; lineHeight: 1.5 }
                 }

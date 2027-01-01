@@ -24,6 +24,37 @@ class ApplicationTest : public QObject {
 public:
     ApplicationTest() { isolateTestSettings(); }
 private slots:
+#ifdef Q_OS_LINUX
+    void updaterFollowsBuildOption() {
+        QTemporaryDir directory;
+        MacApplication app(directory.path());
+        app.start({}, true);
+        auto *workspace = app.activeWorkspace();
+        QVERIFY(workspace);
+        auto *context = qmlContext(workspace);
+        QVERIFY(context);
+        auto *updater = context->contextProperty("appUpdater").value<QObject *>();
+        auto *menu = workspace->findChild<QObject *>("applicationMenu");
+        auto *help = workspace->findChild<QObject *>("desktopHelpMenu");
+        auto *action = workspace->findChild<QQuickItem *>("checkForUpdatesAction");
+        QVERIFY(menu && help && action);
+        QVERIFY(QMetaObject::invokeMethod(menu, "open"));
+        QTRY_VERIFY(menu->property("opened").toBool());
+        QVERIFY(QMetaObject::invokeMethod(help, "open"));
+        QTRY_VERIFY(help->property("opened").toBool());
+#ifdef MINDARCHY_OMARCHY_UPDATES
+        QVERIFY(!updater);
+        QVERIFY(context->contextProperty("omarchyUpdates").value<QObject *>());
+        QVERIFY(!action->isVisible());
+        QCOMPARE(action->implicitHeight(), 0);
+#else
+        QVERIFY(updater);
+        QVERIFY(!context->contextProperty("omarchyUpdates").isValid());
+        QVERIFY(action->isVisible());
+        QVERIFY(action->implicitHeight() > 0);
+#endif
+    }
+#endif
     void failedExternalOpenShowsError_data() {
         QTest::addColumn<int>("mode");
         QTest::newRow("startup") << 0;

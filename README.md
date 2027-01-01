@@ -16,7 +16,9 @@ Mindarchy is under active development. Platform builds and individual features c
 
 ## Install the Omarchy binary
 
-If you already have Mindarchy 0.1.13 or later, open a map and choose **Help → Check for Updates… → Download and Install** from the application menu.
+If you installed Mindarchy through the Omarchy repository, update it with the rest of your system. When Omarchy reports a newer Mindarchy package, choose **Update available** to review the version and open the system updater. Save your work first, as this updates the whole system.
+
+For standalone downloads from GitHub, Mindarchy 0.1.13 and later offer **Help → Check for Updates… → Download and Install** when a map is open.
 
 On x86_64 or ARM64 (aarch64) Omarchy with Qt 6.12 or newer available from your system repositories, run this in Bash to install Mindarchy 0.1.16. It downloads the package for your machine, checks its SHA-256, and lets pacman install the application and its runtime dependencies.
 
@@ -197,6 +199,8 @@ bash scripts/build_omarchy.sh --release
 ```
 
 The script writes the package to `artifacts/omarchy`. To package a development checkout, omit `--release` and supply the intended version in `VERSION`.
+
+Standalone builds include the GitHub updater by default. The Omarchy repository recipe passes `-DMINDARCHY_OMARCHY_UPDATES=ON` to CMake. This excludes the GitHub updater and installer from the executable. Mindarchy reads pacman's pending upgrades from the package databases Omarchy refreshes and opens the standard Omarchy update prompt only on request.
 
 ### macOS
 

@@ -29,6 +29,9 @@
     <file>qml/inset/ToolButton.qml</file>
     <file>qml/inset/qmldir</file>
     <file>qml/UpdateDialog.qml</file>
+    <file>qml/OmarchyUpdateButton.qml</file>
+    <file>qml/OmarchyUpdateDialog.qml</file>
+    <file>qml/icons/download.svg</file>
     <file>qml/icons/menu.svg</file>
     <file>qml/icons/files.svg</file>
     <file>qml/icons/plus.svg</file>

@@ -12,13 +12,13 @@ _archive="$pkgname-$pkgver.tar.gz::https://github.com/kangu/mindarchy/archive/re
 _archive_sha256='af4566c5b4431cabe4eeafc58bc737ea55e28ae46ce725fc94338ba594ba3557'
 source=("$_archive")
 sha256sums=("$_archive_sha256")
-options=('!debug')
+options=('!debug' '!lto')
 # Uninstallation keeps user data: maps and preferences live outside the package.
 
 build() {
     cmake -S "$srcdir/$pkgname-$pkgver" -B "$srcdir/build" \
         -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_CXX_EXTENSIONS=OFF \
-        -DMINDMAP_VERSION="$pkgver" -DBUILD_TESTING=ON
+        -DMINDMAP_VERSION="$pkgver" -DMINDARCHY_OMARCHY_UPDATES=OFF -DBUILD_TESTING=ON
     cmake --build "$srcdir/build" --target mindarchy mindarchy-handoff
 }
 

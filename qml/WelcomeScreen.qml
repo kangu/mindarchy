@@ -166,7 +166,8 @@ FocusScope {
         DragHandler { target: null; acceptedButtons: Qt.LeftButton; onActiveChanged: if (active) home.host.startSystemMove() }
         Label { text: "mindarchy"; color: home.ink; font.pixelSize: 17; font.weight: Font.DemiBold; font.letterSpacing: -.4 }
         Item { Layout.fillWidth: true }
-        Label { text: "A little space to think."; color: home.muted; font.pixelSize: 12; visible: home.width > 760 }
+        Label { text: "A little space to think."; color: home.muted; font.pixelSize: 12; visible: home.width > 760 && !home.host.packageUpdate }
+        OmarchyUpdateButton { objectName: "welcomeUpdate"; host: home.host }
     }
 
     ScrollView {

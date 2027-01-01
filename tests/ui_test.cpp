@@ -29,6 +29,18 @@
 #include <QTextCursor>
 #include <QtTest>
 
+class TestSystemUpdates : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(QString version MEMBER version NOTIFY versionChanged)
+public:
+    QString version;
+    int launches = 0;
+    bool canLaunch = true;
+    Q_INVOKABLE bool openSystemUpdate() { ++launches; return canLaunch; }
+signals:
+    void versionChanged();
+};
+
 class UiTest : public QObject {
     Q_OBJECT
 public:
@@ -40,6 +52,7 @@ public:
     MindCanvas *canvas = nullptr;
     QQuickItem *editor = nullptr;
     ShareCoordinator *shareCoordinator = nullptr;
+    TestSystemUpdates systemUpdates;
     QQuickItem *findVisual(QQuickItem *item, const QString &name) {
         if (!item) return nullptr;
         if (item->objectName() == name) return item;
@@ -923,6 +936,68 @@ public:
         QVERIFY(QMetaObject::invokeMethod(clear,"triggered"));
         QVERIFY(writer.recentDocuments().isEmpty()); QCOMPARE(recent->property("documents").toList().size(),0);
     }
+#ifdef Q_OS_LINUX
+    void omarchyUpdateNotice() {
+        const auto size = window->size();
+        const bool outlineVisible = window->property("outlineVisible").toBool();
+        const auto cleanup = qScopeGuard([&] {
+            systemUpdates.setProperty("version", QString());
+            window->setProperty("welcomeVisible", false);
+            window->setProperty("outlineVisible", outlineVisible);
+            window->resize(size);
+        });
+        auto *toolbar = window->findChild<QQuickItem *>("toolbarUpdate");
+        auto *outline = window->findChild<QQuickItem *>("outlineUpdate");
+        QVERIFY(toolbar && outline);
+        QVERIFY(!toolbar->isVisible() && !outline->isVisible());
+        window->setProperty("outlineVisible", true);
+        systemUpdates.setProperty("version", "0.1.17-2");
+        QTRY_VERIFY(outline->isVisible());
+        QVERIFY(!toolbar->isVisible());
+        QVERIFY(outline->property("text").toString().contains("0.1.17-2"));
+        const QString captures = qEnvironmentVariable("MINDARCHY_UPDATE_CAPTURES");
+        auto capture = [&](const QString &name) {
+            if (captures.isEmpty()) return;
+            QTest::qWait(250);
+            QVERIFY(window->grabWindow().save(captures + "/" + name + ".png"));
+        };
+        capture("outline");
+        QVERIFY(QMetaObject::invokeMethod(outline, "clicked"));
+        QTRY_VERIFY(window->property("packageUpdateOpen").toBool());
+        QCOMPARE(systemUpdates.launches, 0);
+        capture("confirm");
+        auto *later = window->findChild<QObject *>("updateLater");
+        auto *open = window->findChild<QObject *>("openOmarchyUpdate");
+        QVERIFY(later && open);
+        QVERIFY(QMetaObject::invokeMethod(later, "clicked"));
+        QTRY_VERIFY(!window->property("packageUpdateOpen").toBool());
+        QCOMPARE(systemUpdates.launches, 0);
+        window->setProperty("outlineVisible", false);
+        QTRY_VERIFY(toolbar->isVisible());
+        QVERIFY(!outline->isVisible());
+        capture("toolbar");
+        window->resize(640, 680);
+        QTRY_VERIFY(toolbar->property("iconOnly").toBool());
+        capture("narrow");
+        window->setProperty("welcomeVisible", true);
+        auto *welcome = window->findChild<QQuickItem *>("welcomeUpdate");
+        QVERIFY(welcome && welcome->isVisible());
+        capture("welcome");
+        QVERIFY(QMetaObject::invokeMethod(welcome, "clicked"));
+        QTRY_VERIFY(window->property("packageUpdateOpen").toBool());
+        systemUpdates.canLaunch = false;
+        QVERIFY(QMetaObject::invokeMethod(open, "clicked"));
+        QCOMPARE(systemUpdates.launches, 1);
+        auto *error = window->findChild<QQuickItem *>("updateLaunchError");
+        QVERIFY(error && error->isVisible());
+        systemUpdates.canLaunch = true;
+        QVERIFY(QMetaObject::invokeMethod(open, "clicked"));
+        QCOMPARE(systemUpdates.launches, 2);
+        QTRY_VERIFY(!window->property("packageUpdateOpen").toBool());
+        systemUpdates.setProperty("version", QString());
+        QTRY_VERIFY(!welcome->isVisible());
+    }
+#endif
     void desktopMenusExposeSharedCommands() {
         auto *file=window->findChild<QObject *>("desktopFileMenu");
         auto *windows=window->findChild<QObject *>("desktopWindowMenu");
@@ -1507,6 +1582,7 @@ public:
         qml->rootContext()->setContextProperty("engine", document);
         shareCoordinator = new ShareCoordinator(document, this);
         qml->rootContext()->setContextProperty("share", shareCoordinator);
+        qml->rootContext()->setContextProperty("omarchyUpdates", &systemUpdates);
         qml->load(QUrl("qrc:/qml/Main.qml"));
         QVERIFY2(!qml->rootObjects().isEmpty(), "The full application QML must load");
         window = qobject_cast<QQuickWindow *>(qml->rootObjects().first());

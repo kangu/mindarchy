@@ -32,8 +32,10 @@ public:
     Q_INVOKABLE void dismissWelcomeWindow(qint64 documentId);
     Q_INVOKABLE void openSharedMap(const QString &serverUrl, const QString &mapId);
     bool requestQuit();
+#ifndef MINDARCHY_OMARCHY_UPDATES
     bool quitForUpdate();
     void checkForUpdatesOnStartup();
+#endif
     QVariantList windows() const;
     void activate(qint64 id);
     void reopen();
@@ -61,8 +63,10 @@ private:
     bool prepareTabCommand();
     QVariantList tabSnapshot() const;
     void command(const QString &action, const QString &path);
+#ifndef MINDARCHY_OMARCHY_UPDATES
     class AppUpdater *m_updater = nullptr;
     void presentUpdateDialog();
+#endif
     QString m_directory, m_error;
     QQmlEngine m_qml;
     QWindow m_menuOwner;
