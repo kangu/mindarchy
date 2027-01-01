@@ -18,16 +18,27 @@ Mindarchy is under active development. Platform builds and individual features c
 
 If you installed Mindarchy through the Omarchy repository, update it with the rest of your system. When Omarchy reports a newer Mindarchy package, choose **Update available** to review the version and open the system updater. Save your work first, as this updates the whole system.
 
+<details>
+<summary>See the Omarchy update notice and confirmation</summary>
+
+The notice moves to the toolbar when the branch outline is closed. **Later** closes the prompt without starting an update. These screenshots show a test package revision.
+
+| Branch outline | System update confirmation |
+| --- | --- |
+| ![Update available at the bottom of the branch outline](assets/screenshots/mindarchy-omarchy-update.png) | ![Mindarchy explains the full system update and offers Later or Open system updater](assets/screenshots/mindarchy-omarchy-confirm.png) |
+
+</details>
+
 For standalone downloads from GitHub, Mindarchy 0.1.13 and later offer **Help → Check for Updates… → Download and Install** when a map is open.
 
-On x86_64 or ARM64 (aarch64) Omarchy with Qt 6.12 or newer available from your system repositories, run this in Bash to install Mindarchy 0.1.16. It downloads the package for your machine, checks its SHA-256, and lets pacman install the application and its runtime dependencies.
+On x86_64 or ARM64 (aarch64) Omarchy with Qt 6.12 or newer available from your system repositories, run this in Bash to install Mindarchy 0.1.17. It downloads the package for your machine, checks its SHA-256, and lets pacman install the application and its runtime dependencies.
 
 ```bash
 (
   set -eu
   cd "$(mktemp -d)"
-  package="mindarchy-0.1.16-1-$(uname -m).pkg.tar.zst"
-  release=https://github.com/kangu/mindarchy/releases/download/v0.1.16
+  package="mindarchy-0.1.17-1-$(uname -m).pkg.tar.zst"
+  release=https://github.com/kangu/mindarchy/releases/download/v0.1.17
   curl -fLO "$release/$package"
   curl -fLO "$release/SHA256SUMS"
   sha256sum --check --ignore-missing SHA256SUMS
@@ -192,7 +203,7 @@ cmake --build build --parallel
 
 On Omarchy, the first graphical launch adds Mindarchy's Papercraft and Arcade templates to `~/.config/omarchy/icons/` and keeps any existing custom icons. The launcher, dock and window icon follow theme and icon set changes. Choose **Original** in Omarchy's icon picker to use the green artwork.
 
-To rebuild the tagged release package, run the packaging script as a regular user on Omarchy or Arch:
+To rebuild the standalone GitHub download, run the packaging script as a regular user on Omarchy or Arch.
 
 ```sh
 bash scripts/build_omarchy.sh --release
@@ -200,7 +211,7 @@ bash scripts/build_omarchy.sh --release
 
 The script writes the package to `artifacts/omarchy`. To package a development checkout, omit `--release` and supply the intended version in `VERSION`.
 
-Standalone builds include the GitHub updater by default. The Omarchy repository recipe passes `-DMINDARCHY_OMARCHY_UPDATES=ON` to CMake. This excludes the GitHub updater and installer from the executable. Mindarchy reads pacman's pending upgrades from the package databases Omarchy refreshes and opens the standard Omarchy update prompt only on request.
+Standalone builds include the GitHub updater by default. The [Omarchy repository recipe](https://github.com/omacom/omarchy-pkgs/pull/7006) passes `-DMINDARCHY_OMARCHY_UPDATES=ON` to CMake. This excludes the GitHub updater and installer from the executable. At startup and every 15 minutes, Mindarchy asks pacman which upgrades are pending in the local package databases. The notice appears only for `omarchy/mindarchy`. Choosing **Open system updater** opens Omarchy’s interactive system update in a terminal.
 
 ### macOS
 

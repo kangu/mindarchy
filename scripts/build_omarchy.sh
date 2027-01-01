@@ -31,8 +31,8 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 
 if (( release )); then
-    # Build the checked-in recipe exactly as the official Omarchy repository
-    # would: the tag v$pkgver must already be published on GitHub.
+    # Build the standalone download from the published v$pkgver tag.
+    # The Omarchy repository enables system updates in its own recipe.
     recipe_version=$(sed -n 's/^pkgver=//p' "$root/packaging/PKGBUILD")
     [[ -z $version || $version == "$recipe_version" ]] || { echo "VERSION=$version differs from recipe version $recipe_version." >&2; exit 1; }
     echo "Building release $recipe_version from GitHub tag v$recipe_version."

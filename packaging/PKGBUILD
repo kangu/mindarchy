@@ -1,6 +1,6 @@
 # Maintainer: Radu Stanciu <radu@kangu.ro>
 pkgname=mindarchy
-pkgver=0.1.16
+pkgver=0.1.17
 pkgrel=1
 pkgdesc='A desktop mind map editor'
 arch=('x86_64' 'aarch64')
@@ -9,7 +9,7 @@ license=('Apache-2.0')
 depends=('qt6-declarative' 'qt6-svg' 'qt6-wayland' 'qt6-websockets' 'libsecret')
 makedepends=('cmake' 'gcc' 'make' 'qt6-base')
 _archive="$pkgname-$pkgver.tar.gz::https://github.com/kangu/mindarchy/archive/refs/tags/v$pkgver.tar.gz"
-_archive_sha256='af4566c5b4431cabe4eeafc58bc737ea55e28ae46ce725fc94338ba594ba3557'
+_archive_sha256='49018c9399d7cfe0342eb951278587b194df3b431083c990faaf4fd206bc6336'
 source=("$_archive")
 sha256sums=("$_archive_sha256")
 options=('!debug' '!lto')
