@@ -160,7 +160,8 @@ if(MINDARCHY_OMARCHY_UPDATES)
     add_test(NAME omarchy_update_notice COMMAND ui_test omarchyUpdateNotice)
     set_tests_properties(omarchy_update_notice PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" LABELS "critical;offscreen" TIMEOUT 60)
 endif()
-set_tests_properties(ui PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+# Keep the export dialog in the offscreen window instead of a desktop portal.
+set_tests_properties(ui PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QPA_PLATFORMTHEME=")
 set_tests_properties(ui PROPERTIES LABELS "extended;slow;offscreen" TIMEOUT 180)
 set_tests_properties(ui_smoke PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" LABELS "critical;offscreen" TIMEOUT 10)
 

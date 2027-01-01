@@ -2577,8 +2577,10 @@ public:
             QTest::keyClick(window, Qt::Key_Tab);
             QTRY_VERIFY(editor->hasActiveFocus());
             type("An idea taking shape");
-            QTest::qWait(100);
             const int id = canvas->editingId();
+            // The new branch grows from its parent. Compare the settled editor
+            // with the committed node, independent of how fast typing finished.
+            QTRY_COMPARE(canvas->nodeRect(id).topLeft(), document->nodes().value(id).rect.topLeft());
             const QRectF preview = canvas->editingRect();
             const QString dir = qEnvironmentVariable("MINDMAP_INLINE_SCREENSHOTS");
             if (!dir.isEmpty()) {
